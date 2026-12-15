@@ -63,7 +63,7 @@ This is the implementation plan for the Flutter Android application. Complete ph
 - [x] Export Android adaptive launcher icon assets.
 - [x] Create splash screen using the approved mark.
 - [x] Implement five main destinations: Home, Files, Player, Private and Settings.
-- [ ] Implement mini-player shell.
+- [x] Implement mini-player shell.
 - [ ] Implement responsive portrait/landscape layouts.
 - [x] Add first-launch onboarding and permission education.
 - [x] Add dark, light and system theme support.
@@ -73,30 +73,30 @@ This is the implementation plan for the Flutter Android application. Complete ph
 ## Phase 3 — Local media discovery and library
 
 - [x] Implement permission status service.
-- [ ] Implement Android media access using a maintained package or platform integration.
+- [x] Implement Android media access using a maintained package or platform integration.
 - [ ] Implement user-selected folder access using SAF/document tree APIs.
 - [ ] Store granted URI permissions where supported.
-- [ ] Build media repository and metadata models.
-- [ ] Scan only accessible locations.
+- [x] Build media repository and metadata models.
+- [x] Scan only accessible locations.
 - [ ] Handle scan cancellation and progress.
 - [ ] Store library metadata locally.
 - [ ] Handle missing, moved and inaccessible files.
-- [ ] Add Videos, Audio and Images library views.
-- [ ] Add sort, filter and filename search.
-- [ ] Add empty, loading, denied and error states.
+- [x] Add Videos, Audio and Images library views.
+- [x] Add sort, filter and filename search.
+- [x] Add empty, loading, denied and error states.
 - [ ] Add “Show hidden files” for accessible folders.
 - [ ] Detect `.nomedia` in accessible folders and explain its meaning.
-- [ ] Ensure vault content is excluded from ordinary media scanning.
+- [x] Ensure vault content is excluded from ordinary media scanning.
 
 **Exit criteria:** users can browse real media they are permitted to access.
 
 ## Phase 4 — Video playback
 
-- [ ] Select and integrate a maintained video playback engine compatible with target Android versions.
-- [ ] Build player screen and controller overlay.
-- [ ] Implement play/pause, seek and previous/next.
-- [ ] Implement playback speed.
-- [ ] Implement fit/fill/aspect-ratio options.
+- [x] Select and integrate a maintained video playback engine compatible with target Android versions.
+- [x] Build player screen and controller overlay.
+- [x] Implement play/pause, seek and previous/next.
+- [x] Implement playback speed.
+- [x] Implement fit/fill/aspect-ratio options.
 - [ ] Implement audio track selection where supported.
 - [ ] Implement subtitle loading and selection where supported.
 - [ ] Implement subtitle timing/size options where supported.
@@ -111,11 +111,11 @@ This is the implementation plan for the Flutter Android application. Complete ph
 
 ## Phase 5 — Audio playback and background service
 
-- [ ] Integrate a maintained audio playback package.
+- [x] Integrate a maintained audio playback package.
 - [ ] Build audio library: Songs, Albums, Artists, Folders and Playlists.
-- [ ] Build Now Playing screen.
+- [x] Build Now Playing screen.
 - [ ] Implement queue, shuffle, repeat and favourites.
-- [ ] Implement seek and track navigation.
+- [x] Implement seek and track navigation.
 - [ ] Implement sleep timer.
 - [ ] Implement audio focus and interruption handling.
 - [ ] Implement Android media session and foreground service.

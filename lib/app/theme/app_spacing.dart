@@ -16,6 +16,7 @@ abstract final class AppRadius {
   static const double button = 12;
   static const double sheet = 20;
   static const double chip = 10;
+  static const double thumb = 8;
 }
 
 abstract final class AppDurations {

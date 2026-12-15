@@ -10,6 +10,7 @@ import '../../../core/permissions/permission_service.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/app_dialogs.dart';
 import '../../../core/widgets/brand_mark.dart';
+import '../../library/application/media_library.dart';
 import '../domain/theme_settings.dart';
 import 'theme_controller.dart';
 
@@ -464,7 +465,9 @@ class _AccessCardState extends ConsumerState<_AccessCard> {
     } else {
       await request();
     }
-    ref.invalidate(accessStatusProvider);
+    ref
+      ..invalidate(accessStatusProvider)
+      ..invalidate(mediaLibraryProvider);
   }
 
   @override

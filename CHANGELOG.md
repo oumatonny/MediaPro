@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Media library and playback
+- The app now reads your media: videos, music and photos from Android's media index (MediaStore), including SD cards on Android 10+. Read-only: no folder walking and no other apps' private storage. Ringtones and notification sounds are left out, and so are folders with a `.nomedia` file.
+- Player tab: Videos and Music lists with thumbnails, album art, duration, search and sort, plus pull-to-refresh. The library rescans whenever you return to the app.
+- Files tab: media folders (with SD-card marker) that open to their contents, and a Photos grid.
+- Home: real counts and a "Recently added" row. Screens without access show an "Allow access" button, or "Open settings" once Android stops asking. Partial access (Android 14 "selected photos") shows a banner offering full access.
+- Video player: full screen, auto-rotate to the video's shape, play/pause, seek bar, ±10 s buttons and double-tap, previous/next, speed 0.5×-2×, fit/fill, auto-advance, screen kept on, and a clear message for unsupported or damaged files. Uses Android's Media3 player through `video_player`.
+- Music: queue from any list ("Play all" or tap a song), mini player above the navigation bar, Now Playing screen (artwork, seek, previous/next, repeat off/all/one, up next) and auto-advance. Music keeps playing when the app goes to the background, but there are no notification or lock-screen controls yet.
+- Photo viewer: swipe between photos, pinch to zoom, details sheet. HEIC and EXIF rotation are handled by Android's decoder.
+- Build fixes: `compileSdk` 37 (required by `permission_handler`). Universal APK 25.1 MB, arm64 9.7 MB.
+
 ### Branding, access, themes and vault lock
 - MediaPro launcher icon: adaptive icon with an Android 13 themed-icon layer, round icon and PNG fallbacks, generated from one geometry by `tool/generate_brand_assets.py`. SVG masters are in `assets/branding/`.
 - Branded splash screen on Android 8-11 and on the Android 12+ splash API.

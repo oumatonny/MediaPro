@@ -82,14 +82,14 @@ Removed: `cupertino_icons` (iOS-only glyph font; the app uses Material icons).
 
 ## 5. APK size budget
 
-Measured on 2026-12-15 (after branding, themes and vault lock; release, R8 + resource shrinking, compressed native libs):
+Measured on 2026-12-15 (with media library and `video_player`/Media3; release, R8 + resource shrinking, compressed native libs):
 
 | Artifact | Size |
 |---|---|
-| `app-arm64-v8a-release.apk` | 8.8 MB |
-| `app-armeabi-v7a-release.apk` | 8.4 MB |
-| `app-x86_64-release.apk` | 9.0 MB |
-| Universal `app-release.apk` (3 ABIs) | 23.7 MB |
+| `app-arm64-v8a-release.apk` | 9.7 MB |
+| `app-armeabi-v7a-release.apk` | 9.3 MB |
+| `app-x86_64-release.apk` | 9.9 MB |
+| Universal `app-release.apk` (3 ABIs) | 25.1 MB |
 
 Before native-library compression, arm64 was 17.4 MB. The size measures used:
 - `isMinifyEnabled` + `isShrinkResources` (R8) for release.
@@ -97,7 +97,7 @@ Before native-library compression, arm64 was 17.4 MB. The size measures used:
 - Distribute **split-per-ABI APKs** (`flutter build apk --split-per-abi`) or an **AAB**. The universal APK triples the native code and will cross 30 MB as features land.
 - No bundled fonts (system font), vector brand mark instead of PNG artwork.
 
-Per-ABI headroom is about 21 MB. Every new dependency must report its size delta (`flutter build apk --analyze-size --target-platform android-arm64`).
+Per-ABI headroom is about 20 MB. Every new dependency must report its size delta (`flutter build apk --analyze-size --target-platform android-arm64`).
 
 ## 6. Android configuration
 
@@ -132,3 +132,12 @@ Re-run after changing the geometry: `python tool/generate_brand_assets.py`.
 ## 10. Vault lock
 
 See `vault-threat-model.md` §"Implemented". In short: the PIN is never stored. It is checked against `HMAC(Keystore key, PBKDF2-SHA256(PIN, salt, 310k))`, with growing lockouts after 5 failures. Fingerprint unlock uses `BiometricPrompt` as a gate (not yet bound to a crypto key). Auto-lock happens on background, on leaving the tab and after 2 minutes idle. `FLAG_SECURE` is set while unlocked.
+
+## 11. Media library and playback
+
+- **Discovery:** `MediaStoreBridge.kt` queries MediaStore (`mediapro/media` channel: `query`, `thumbnail`, `image`) on a 3-thread pool. All external volumes on Android 10+ (SD cards). Folder = `RELATIVE_PATH` (API 29+) or derived from `_data` (API 26-28). Only content URIs reach Dart; nothing is copied.
+- **Thumbnails:** `ContentResolver.loadThumbnail` (API 29+), or the legacy thumbnail APIs / `MediaMetadataRetriever` artwork on API 26-28. JPEG bytes cached in a 400-entry in-memory LRU (`ThumbnailCache`).
+- **Photos:** decoded natively (`ImageDecoder` on API 28+, so HEIC works and EXIF rotation is applied), max 2560 px.
+- **State:** `mediaLibraryProvider` (FutureProvider) checks the permission first, queries the three kinds in parallel and tolerates one kind failing (partial access). It is invalidated on app resume, after permission requests and on pull-to-refresh.
+- **Playback:** `video_player` (Media3/ExoPlayer) for both video and music, so there is no second audio engine. `AudioController` (Riverpod Notifier) owns the music queue and uses `allowBackgroundPlayback`. **Not yet:** media session, foreground service, notification/lock-screen controls. Android may stop background music when it reclaims memory; that needs `audio_service` (Phase 5).
+- **Vault separation:** vault files will live in app-private storage, which MediaStore never indexes, so they can't appear in the library.

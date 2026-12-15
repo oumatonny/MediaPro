@@ -32,7 +32,7 @@ void main() {
 
     await tester.tap(find.bySemanticsLabel('Open Files'));
     await tester.pumpAndSettle();
-    expect(find.text('Folder access is not set up yet'), findsOneWidget);
+    expect(find.text('Allow access to see your files'), findsOneWidget);
   });
 
   testWidgets('wide layout uses a navigation rail', (tester) async {

@@ -2,7 +2,7 @@
 
 **Play. Manage. Secure.** An Android-first, offline-first media player and file manager with an encrypted Private Vault, built with Flutter.
 
-> Status: **foundation + branding, themes and vault lock.** Implemented: MediaPro icon and splash, first-launch access prompts, five-tab shell, theme presets and image themes, and a PIN/fingerprint lock on the Private tab. Not yet implemented: media discovery, playback, file operations and vault file encryption. See [`todo.md`](todo.md).
+> Status: **media library, playback, themes and vault lock.** Implemented: your videos, music and photos (Player and Files tabs, search/sort, folders), video player, music queue with mini player and Now Playing, photo viewer, MediaPro icon and splash, first-launch access prompts, theme presets and image themes, and a PIN/fingerprint lock on the Private tab. Not yet implemented: notification/lock-screen music controls, subtitles, file operations (copy/move/delete), and vault file encryption. See [`todo.md`](todo.md).
 
 **Install:** copy [`MediaPro.apk`](MediaPro.apk) (built locally into the project root, not committed) to an Android 8.0+ phone and open it. Allow "Install unknown apps" for your file manager or browser if asked.
 
@@ -54,7 +54,7 @@ flutter build apk --release --split-per-abi
 flutter build appbundle --release
 ```
 
-Avoid distributing the universal `app-release.apk` (all CPU types in one file, 23.7 MB today; copied to `MediaPro.apk` in the project root for convenience). It will exceed the 30 MB target as features are added. Check size deltas with
+Avoid distributing the universal `app-release.apk` (all CPU types in one file, 25.1 MB today; copied to `MediaPro.apk` in the project root for convenience). It will exceed the 30 MB target as features are added. Check size deltas with
 `flutter build apk --analyze-size --target-platform android-arm64`.
 
 Release builds are currently signed with the **debug key**. Configure a real upload key before publishing (Phase 11), and never commit it.
