@@ -6,9 +6,13 @@ import 'package:go_router/go_router.dart';
 
 import '../../../app/theme/app_colors.dart';
 import '../../../app/theme/app_spacing.dart';
+import '../../../core/storage/user_data.dart';
 import '../../library/domain/media_item.dart';
+import '../../library/presentation/media_actions.dart';
 import '../../library/presentation/media_widgets.dart';
 import '../application/audio_controller.dart';
+import '../application/audio_engine.dart';
+import 'equalizer_screen.dart';
 
 /// Full Now Playing screen for music.
 class NowPlayingScreen extends ConsumerStatefulWidget {
@@ -30,6 +34,11 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
     final item = audio.current;
     final theme = Theme.of(context);
     final palette = AppPalette.of(context);
+    final favourite =
+        item != null &&
+        ref.watch(
+          userDataProvider.select((d) => d.favourites.contains(item.uri)),
+        );
 
     if (item == null) {
       return Scaffold(
@@ -54,6 +63,55 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
           icon: const Icon(Icons.keyboard_arrow_down_rounded),
         ),
         title: const Text('Now playing'),
+        actions: [
+          IconButton(
+            tooltip: favourite ? 'Remove from favourites' : 'Add to favourites',
+            onPressed: () =>
+                ref.read(userDataProvider.notifier).toggleFavourite(item.uri),
+            icon: Icon(
+              favourite
+                  ? Icons.favorite_rounded
+                  : Icons.favorite_border_rounded,
+            ),
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'More',
+            onSelected: (v) async {
+              switch (v) {
+                case 'playlist':
+                  await addToPlaylist(context, ref, [item.uri]);
+                case 'sleep':
+                  await _sleepSheet(context, ref);
+                case 'eq':
+                  await context.push(EqualizerScreen.path);
+              }
+            },
+            itemBuilder: (context) => [
+              const PopupMenuItem(
+                value: 'playlist',
+                child: ListTile(
+                  leading: Icon(Icons.playlist_add_rounded),
+                  title: Text('Add to playlist'),
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'sleep',
+                child: ListTile(
+                  leading: Icon(Icons.bedtime_outlined),
+                  title: Text('Sleep timer'),
+                ),
+              ),
+              if (ref.read(audioEngineProvider).equalizer != null)
+                const PopupMenuItem(
+                  value: 'eq',
+                  child: ListTile(
+                    leading: Icon(Icons.equalizer_rounded),
+                    title: Text('Equalizer'),
+                  ),
+                ),
+            ],
+          ),
+        ],
       ),
       body: SafeArea(
         top: false,
@@ -89,10 +147,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                 ),
                 const SizedBox(height: AppSpacing.xs),
                 Text(
-                  [
-                    item.artist ?? 'Unknown artist',
-                    ?item.album,
-                  ].join(' · '),
+                  [item.artist ?? 'Unknown artist', ?item.album].join(' · '),
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: palette.textSecondary,
                   ),
@@ -138,20 +193,10 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
                     IconButton(
-                      tooltip: switch (audio.repeat) {
-                        LoopMode.off => 'Repeat: off',
-                        LoopMode.all => 'Repeat: all',
-                        LoopMode.one => 'Repeat: one',
-                      },
-                      onPressed: controller.cycleRepeat,
-                      color: audio.repeat == LoopMode.off
-                          ? null
-                          : theme.colorScheme.primary,
-                      icon: Icon(
-                        audio.repeat == LoopMode.one
-                            ? Icons.repeat_one_rounded
-                            : Icons.repeat_rounded,
-                      ),
+                      tooltip: audio.shuffle ? 'Shuffle: on' : 'Shuffle: off',
+                      onPressed: controller.toggleShuffle,
+                      color: audio.shuffle ? theme.colorScheme.primary : null,
+                      icon: const Icon(Icons.shuffle_rounded),
                     ),
                     IconButton(
                       tooltip: 'Previous',
@@ -176,21 +221,59 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                       icon: const Icon(Icons.skip_next_rounded),
                     ),
                     IconButton(
-                      tooltip: 'Stop',
-                      onPressed: () {
-                        unawaited(controller.stop());
-                        context.pop();
+                      tooltip: switch (audio.repeat) {
+                        RepeatSetting.off => 'Repeat: off',
+                        RepeatSetting.all => 'Repeat: all',
+                        RepeatSetting.one => 'Repeat: one',
                       },
-                      icon: const Icon(Icons.stop_rounded),
+                      onPressed: controller.cycleRepeat,
+                      color: audio.repeat == RepeatSetting.off
+                          ? null
+                          : theme.colorScheme.primary,
+                      icon: Icon(
+                        audio.repeat == RepeatSetting.one
+                            ? Icons.repeat_one_rounded
+                            : Icons.repeat_rounded,
+                      ),
                     ),
                   ],
                 ),
-                const SizedBox(height: AppSpacing.lg),
+                if (audio.sleep != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: AppSpacing.sm),
+                    child: Center(
+                      child: InputChip(
+                        avatar: const Icon(Icons.bedtime_outlined, size: 18),
+                        label: Text(
+                          audio.sleep!.endOfTrack
+                              ? 'Sleep at end of track'
+                              : 'Sleep at ${TimeOfDay.fromDateTime(audio.sleep!.at!).format(context)}',
+                        ),
+                        onPressed: () => _sleepSheet(context, ref),
+                        onDeleted: () =>
+                            controller.setSleepTimer(null, cancel: true),
+                        deleteButtonTooltipMessage: 'Cancel sleep timer',
+                      ),
+                    ),
+                  ),
+                Center(
+                  child: TextButton.icon(
+                    onPressed: () {
+                      unawaited(controller.stop());
+                      context.pop();
+                    },
+                    icon: const Icon(Icons.stop_rounded),
+                    label: const Text('Stop and clear queue'),
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.sm),
                 Text('Up next', style: theme.textTheme.titleMedium),
                 const SizedBox(height: AppSpacing.sm),
-                for (var i = audio.index + 1;
-                    i < audio.queue.length && i <= audio.index + 30;
-                    i++)
+                for (
+                  var i = audio.index + 1;
+                  i < audio.queue.length && i <= audio.index + 30;
+                  i++
+                )
                   AudioTile(
                     item: audio.queue[i],
                     onTap: () => controller.jumpTo(i),
@@ -208,6 +291,49 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
       ),
     );
   }
+}
+
+Future<void> _sleepSheet(BuildContext context, WidgetRef ref) {
+  final controller = ref.read(audioControllerProvider.notifier);
+  final active = ref.read(audioControllerProvider).sleep != null;
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (context) => SafeArea(
+      child: ListView(
+        shrinkWrap: true,
+        children: [
+          const ListTile(title: Text('Stop playing after')),
+          for (final m in const [15, 30, 45, 60])
+            ListTile(
+              leading: const Icon(Icons.timer_outlined),
+              title: Text('$m minutes'),
+              onTap: () {
+                controller.setSleepTimer(Duration(minutes: m));
+                Navigator.pop(context);
+              },
+            ),
+          ListTile(
+            leading: const Icon(Icons.music_off_outlined),
+            title: const Text('End of this track'),
+            onTap: () {
+              controller.setSleepTimer(null);
+              Navigator.pop(context);
+            },
+          ),
+          if (active)
+            ListTile(
+              leading: const Icon(Icons.close_rounded),
+              title: const Text('Turn off sleep timer'),
+              onTap: () {
+                controller.setSleepTimer(null, cancel: true);
+                Navigator.pop(context);
+              },
+            ),
+        ],
+      ),
+    ),
+  );
 }
 
 /// Compact player shown above the navigation bar while music is loaded.

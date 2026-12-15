@@ -18,6 +18,18 @@ abstract final class AppTheme {
       onPrimary: _onColor(spec.primary),
       secondary: spec.secondary,
       onSecondary: _onColor(spec.secondary),
+      // Selected segments, chips and tonal buttons: a dark tint of the
+      // primary colour so light text on it stays readable (WCAG AA).
+      secondaryContainer: Color.alphaBlend(
+        spec.primary.withValues(alpha: 0.28),
+        spec.surface,
+      ),
+      onSecondaryContainer: AppColors.textPrimary,
+      primaryContainer: Color.alphaBlend(
+        spec.primary.withValues(alpha: 0.35),
+        spec.surface,
+      ),
+      onPrimaryContainer: AppColors.textPrimary,
       error: AppColors.danger,
       onError: Colors.white,
       surface: spec.surface,
@@ -85,10 +97,13 @@ abstract final class AppTheme {
     );
   }
 
-  static Color _onColor(Color c) =>
-      ThemeData.estimateBrightnessForColor(c) == Brightness.dark
-      ? Colors.white
-      : Colors.black;
+  /// White or black, whichever contrasts more with [c] (WCAG ratio).
+  static Color _onColor(Color c) {
+    final l = c.computeLuminance();
+    final white = 1.05 / (l + 0.05);
+    final black = (l + 0.05) / 0.05;
+    return white >= black ? Colors.white : Colors.black;
+  }
 
   static Color _divider(Color surface, Color toward) =>
       Color.lerp(surface, toward, 0.13)!;

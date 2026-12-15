@@ -6,7 +6,20 @@ import '../domain/media_item.dart';
 
 /// Reads the device media index. Abstract so tests can supply fixed data.
 abstract class MediaSource {
-  Future<List<MediaItem>> query(MediaKind kind);
+  /// Lists one kind of media. [scanId] lets [cancelScan] stop it.
+  Future<List<MediaItem>> query(MediaKind kind, {String? scanId});
+
+  Future<void> cancelScan(String scanId) async {}
+
+  /// False when the file was deleted or moved since the last scan.
+  Future<bool> exists(MediaItem item) async => true;
+
+  /// Asks Android to delete library items (system confirmation dialog,
+  /// Android 11+). Returns true when the user confirmed.
+  Future<bool> delete(List<MediaItem> items) async => false;
+
+  /// Content fingerprint (size + first/last MB) for duplicate detection.
+  Future<String?> fingerprint(MediaItem item) async => null;
 
   /// JPEG preview about [size] px, or null when there is none.
   Future<Uint8List?> thumbnail(MediaItem item, int size);
@@ -19,15 +32,65 @@ class MediaStoreSource implements MediaSource {
   static const _channel = MethodChannel('mediapro/media');
 
   @override
-  Future<List<MediaItem>> query(MediaKind kind) async {
+  Future<List<MediaItem>> query(MediaKind kind, {String? scanId}) async {
     final rows = await _channel.invokeListMethod<Object?>('query', {
       'kind': kind.name,
+      'scanId': ?scanId,
     });
     return [
       for (final row in rows ?? const <Object?>[])
         if (row is Map) MediaItem.fromMap(kind, row),
     ];
   }
+
+  @override
+  Future<void> cancelScan(String scanId) =>
+      _channel.invokeMethod<void>('cancelScan', {'scanId': scanId});
+
+  @override
+  Future<bool> exists(MediaItem item) async {
+    try {
+      return await _channel.invokeMethod<bool>('exists', {'uri': item.uri}) ??
+          false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> delete(List<MediaItem> items) async {
+    try {
+      return await _channel.invokeMethod<bool>('delete', {
+            'uris': [for (final i in items) i.uri],
+          }) ??
+          false;
+    } on PlatformException catch (e) {
+      if (e.code == 'unsupported') rethrow;
+      AppLogger.warning('Media', 'delete failed: ${e.code}');
+      return false;
+    }
+  }
+
+  @override
+  Future<String?> fingerprint(MediaItem item) async {
+    try {
+      return await _channel.invokeMethod<String>('fingerprint', {
+        'uri': item.uri,
+      });
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  /// Lets the user pick any file (e.g. a subtitle). Null if cancelled.
+  static Future<({String uri, String name})?> pickFile() async {
+    final m = await _channel.invokeMapMethod<String, Object?>('pickFile');
+    if (m == null) return null;
+    return (uri: m['uri']! as String, name: (m['name'] as String?) ?? '');
+  }
+
+  static Future<String> readText(String uri) async =>
+      await _channel.invokeMethod<String>('readText', {'uri': uri}) ?? '';
 
   @override
   Future<Uint8List?> thumbnail(MediaItem item, int size) => _bytes(

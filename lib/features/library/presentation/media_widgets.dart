@@ -97,7 +97,7 @@ class LibraryGate extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final library = ref.watch(mediaLibraryProvider);
+    final library = ref.watch(visibleLibraryProvider);
     return library.when(
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (_, _) => StateMessage(
@@ -131,8 +131,63 @@ class LibraryGate extends ConsumerWidget {
             ),
           );
         }
-        return builder(context, lib);
+        return Column(
+          children: [
+            const ScanBanner(),
+            Expanded(child: builder(context, lib)),
+          ],
+        );
       },
+    );
+  }
+}
+
+/// Shown while the library is being rescanned, with a Stop button.
+class ScanBanner extends ConsumerWidget {
+  const ScanBanner({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scan = ref.watch(scanProgressProvider);
+    if (scan == null) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    return Semantics(
+      liveRegion: true,
+      child: Material(
+        color: theme.colorScheme.surfaceContainerHigh,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.md,
+            AppSpacing.xs,
+            AppSpacing.xs,
+            AppSpacing.xs,
+          ),
+          child: Row(
+            children: [
+              SizedBox.square(
+                dimension: 18,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  value: scan.done == 0 ? null : scan.done / 3,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Text(
+                  scan.found == 0
+                      ? 'Scanning your media…'
+                      : 'Scanning… ${scan.found} items found',
+                ),
+              ),
+              TextButton(
+                onPressed: () =>
+                    ref.read(scanProgressProvider.notifier).cancel(),
+                child: const Text('Stop'),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -159,9 +214,7 @@ class PartialAccessBanner extends ConsumerWidget {
             Icon(Icons.info_outline_rounded, color: palette.warning),
             const SizedBox(width: AppSpacing.sm),
             const Expanded(
-              child: Text(
-                'MediaPro can only see some of your media.',
-              ),
+              child: Text('MediaPro can only see some of your media.'),
             ),
             TextButton(
               onPressed: () => requestMediaAccess(ref),
@@ -233,16 +286,27 @@ class ThumbBox extends StatelessWidget {
 }
 
 class VideoTile extends StatelessWidget {
-  const VideoTile({super.key, required this.item, required this.onTap});
+  const VideoTile({
+    super.key,
+    required this.item,
+    required this.onTap,
+    this.onLongPress,
+    this.progress,
+  });
 
   final MediaItem item;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+
+  /// Watched fraction (0–1) for "Continue watching", or null.
+  final double? progress;
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     return ListTile(
       onTap: onTap,
+      onLongPress: onLongPress,
       contentPadding: const EdgeInsets.symmetric(
         horizontal: AppSpacing.md,
         vertical: 2,
@@ -260,11 +324,26 @@ class VideoTile extends StatelessWidget {
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
       ),
-      subtitle: Text(
-        '${formatBytes(item.size)} · ${item.folderName}',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(color: palette.textSecondary),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '${formatBytes(item.size)} · ${item.folderName}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: palette.textSecondary),
+          ),
+          if (progress != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: LinearProgressIndicator(
+                value: progress!.clamp(0.0, 1.0),
+                minHeight: 3,
+                semanticsLabel: 'Watched',
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -276,11 +355,15 @@ class AudioTile extends StatelessWidget {
     required this.item,
     required this.onTap,
     this.playing = false,
+    this.favourite = false,
+    this.onLongPress,
   });
 
   final MediaItem item;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
   final bool playing;
+  final bool favourite;
 
   @override
   Widget build(BuildContext context) {
@@ -292,6 +375,7 @@ class AudioTile extends StatelessWidget {
     ].join(' · ');
     return ListTile(
       onTap: onTap,
+      onLongPress: onLongPress,
       selected: playing,
       contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
       leading: ThumbBox(item: item, width: 48, height: 48),
@@ -307,7 +391,18 @@ class AudioTile extends StatelessWidget {
         style: TextStyle(color: palette.textSecondary),
       ),
       trailing: playing
-          ? Icon(Icons.graphic_eq_rounded, color: scheme.primary)
+          ? Icon(
+              Icons.graphic_eq_rounded,
+              color: scheme.primary,
+              semanticLabel: 'Now playing',
+            )
+          : favourite
+          ? Icon(
+              Icons.favorite_rounded,
+              size: 18,
+              color: scheme.primary,
+              semanticLabel: 'Favourite',
+            )
           : null,
     );
   }
@@ -315,18 +410,26 @@ class AudioTile extends StatelessWidget {
 
 /// Square photo cell for grids.
 class PhotoCell extends StatelessWidget {
-  const PhotoCell({super.key, required this.item, required this.onTap});
+  const PhotoCell({
+    super.key,
+    required this.item,
+    required this.onTap,
+    this.onLongPress,
+  });
 
   final MediaItem item;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
       label: 'Photo ${item.name}',
+      onLongPressHint: onLongPress == null ? null : 'Show actions',
       child: GestureDetector(
         onTap: onTap,
+        onLongPress: onLongPress,
         child: ClipRRect(
           borderRadius: BorderRadius.circular(AppRadius.thumb),
           child: MediaThumbnail(item: item, size: 256),

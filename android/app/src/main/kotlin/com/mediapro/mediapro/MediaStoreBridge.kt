@@ -42,7 +42,20 @@ class MediaStoreBridge(private val context: Context) {
         else -> throw IllegalArgumentException("Unknown kind")
     }
 
-    fun query(kind: String): List<Map<String, Any?>> {
+    /** Running scans, so the user can cancel one. */
+    val scans = java.util.concurrent.ConcurrentHashMap<String, android.os.CancellationSignal>()
+
+    fun query(kind: String, scanId: String? = null): List<Map<String, Any?>> {
+        val signal = android.os.CancellationSignal()
+        if (scanId != null) scans[scanId] = signal
+        try {
+            return queryInner(kind, signal)
+        } finally {
+            if (scanId != null) scans.remove(scanId)
+        }
+    }
+
+    private fun queryInner(kind: String, signal: android.os.CancellationSignal): List<Map<String, Any?>> {
         val modern = Build.VERSION.SDK_INT >= 29
         val columns = mutableListOf(
             MediaStore.MediaColumns._ID,
@@ -84,6 +97,7 @@ class MediaStoreBridge(private val context: Context) {
                     selection,
                     null,
                     "${MediaStore.MediaColumns.DATE_ADDED} DESC",
+                    signal,
                 )
             } catch (e: IllegalArgumentException) {
                 null // Volume went away (SD card removed) between listing and query.
@@ -119,6 +133,63 @@ class MediaStoreBridge(private val context: Context) {
         }
         return out
     }
+
+    /** False when the file behind [uriString] was deleted or moved away. */
+    fun exists(uriString: String): Boolean = try {
+        resolver.query(Uri.parse(uriString), arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { it.moveToFirst() } ?: false
+    } catch (e: Exception) {
+        false
+    }
+
+    /** Small text files (subtitles) chosen by the user; capped at 4 MB. */
+    fun readText(uriString: String): String {
+        val input = resolver.openInputStream(Uri.parse(uriString)) ?: throw java.io.IOException("Cannot open")
+        input.use {
+            val bytes = it.readBytes()
+            if (bytes.size > 4 * 1024 * 1024) throw java.io.IOException("Too large")
+            // Strip a UTF-8 byte-order mark.
+            val start = if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() &&
+                bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) 3 else 0
+            return String(bytes, start, bytes.size - start, Charsets.UTF_8)
+        }
+    }
+
+    /**
+     * Content fingerprint for duplicate detection: SHA-256 over the size and
+     * the first and last 1 MB. Computed on the phone; nothing leaves it.
+     */
+    fun fingerprint(uriString: String): String? = try {
+        val uri = Uri.parse(uriString)
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        resolver.openFileDescriptor(uri, "r")?.use { pfd ->
+            java.io.FileInputStream(pfd.fileDescriptor).channel.use { ch ->
+                val size = ch.size()
+                digest.update(java.nio.ByteBuffer.allocate(8).putLong(size).array())
+                val window = 1024 * 1024
+                val buf = java.nio.ByteBuffer.allocate(window)
+                ch.position(0); ch.read(buf); buf.flip(); digest.update(buf)
+                if (size > window) {
+                    buf.clear(); ch.position(maxOf(window.toLong(), size - window)); ch.read(buf); buf.flip()
+                    digest.update(buf)
+                }
+            }
+        }
+        digest.digest().joinToString("") { "%02x".format(it) }
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * Android 11+: a system dialog where the user confirms deleting the
+     * given media. Returns null on older versions (not supported).
+     */
+    fun deleteRequest(uris: List<String>): android.app.PendingIntent? =
+        if (Build.VERSION.SDK_INT >= 30) {
+            MediaStore.createDeleteRequest(resolver, uris.map { Uri.parse(it) })
+        } else {
+            null
+        }
 
     /** "/storage/emulated/0/DCIM/Camera/x.jpg" -> "DCIM/Camera". */
     private fun legacyFolder(path: String?): String {

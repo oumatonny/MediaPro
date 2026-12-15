@@ -158,7 +158,7 @@ class _WelcomePage extends StatelessWidget {
             icon: Icons.shield_outlined,
             color: theme.colorScheme.secondary,
             title: 'Secure',
-            text: 'Keep private files in an encrypted vault (coming soon).',
+            text: 'Keep private files in an encrypted vault behind your PIN or fingerprint.',
           ),
         ],
       ),

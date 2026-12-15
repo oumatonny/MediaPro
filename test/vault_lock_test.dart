@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mediapro/core/storage/preferences.dart';
 
 import 'helpers.dart';
 
@@ -19,7 +18,7 @@ void main() {
     expect(find.text('Confirm your PIN'), findsOneWidget);
     await enterPin(tester, '1357');
 
-    expect(find.text('Vault unlocked'), findsOneWidget);
+    expect(find.text('Add files'), findsOneWidget);
     expect(app.vault.pin, '1357');
     expect(app.vault.secure, isTrue, reason: 'screenshots blocked');
   });
@@ -50,10 +49,10 @@ void main() {
 
     await enterPin(tester, '1111');
     expect(find.text('Wrong PIN. Try again.'), findsOneWidget);
-    expect(find.text('Vault unlocked'), findsNothing);
+    expect(find.text('Add files'), findsNothing);
 
     await enterPin(tester, '8642');
-    expect(find.text('Vault unlocked'), findsOneWidget);
+    expect(find.text('Add files'), findsOneWidget);
     expect(app.vault.secure, isTrue);
   });
 
@@ -64,7 +63,7 @@ void main() {
     );
     await openPrivate(tester);
     await enterPin(tester, '8642');
-    expect(find.text('Vault unlocked'), findsOneWidget);
+    expect(find.text('Add files'), findsOneWidget);
 
     await tester.tap(inNavBar('Home'));
     await tester.pumpAndSettle();
@@ -77,21 +76,26 @@ void main() {
   testWidgets('fingerprint button unlocks the vault', (tester) async {
     final app = await pumpApp(
       tester,
-      vault: FakeVaultLockService()..pin = '8642',
-      biometrics: FakeBiometricService(available: true),
+      vault: FakeVaultLockService()
+        ..pin = '8642'
+        ..bioAvailable = true,
     );
     await openPrivate(tester);
     await enterPin(tester, '8642');
 
-    // Enable fingerprint from the unlocked vault.
+    // Enable fingerprint from the vault's security sheet.
+    await tester.tap(find.text('Security'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Unlock with fingerprint'));
     await tester.pumpAndSettle();
-    expect(app.prefs.getBool(PrefKeys.vaultBiometric), isTrue);
+    expect(app.vault.bioEnabled, isTrue);
+    await tester.tapAt(const Offset(200, 40)); // close the sheet
+    await tester.pumpAndSettle();
 
     await tester.tap(find.byTooltip('Lock vault'));
     await tester.pumpAndSettle();
     // The locked screen tries the fingerprint automatically.
-    expect(find.text('Vault unlocked'), findsOneWidget);
+    expect(find.text('Add files'), findsOneWidget);
   });
 
   testWidgets('forgot PIN resets the vault after confirmation', (tester) async {

@@ -22,6 +22,19 @@ class MediaItem {
     this.album,
   });
 
+  /// A video streamed over HTTPS (Player → Open network stream).
+  factory MediaItem.network(Uri url) => MediaItem(
+    uri: url.toString(),
+    kind: MediaKind.video,
+    name: url.pathSegments.isNotEmpty && url.pathSegments.last.isNotEmpty
+        ? Uri.decodeComponent(url.pathSegments.last)
+        : url.host,
+    dateAdded: DateTime.now(),
+    folder: url.host,
+  );
+
+  bool get isNetwork => uri.startsWith('https://');
+
   factory MediaItem.fromMap(MediaKind kind, Map<Object?, Object?> map) {
     int asInt(Object? v) => v is int ? v : 0;
     String? asText(Object? v) {
@@ -49,6 +62,23 @@ class MediaItem {
       album: asText(map['album']),
     );
   }
+
+  /// Inverse of [MediaItem.fromMap], for the local library cache.
+  Map<String, Object?> toMap() => {
+    'uri': uri,
+    'name': name,
+    'title': title,
+    'size': size,
+    'dateAdded': dateAdded.millisecondsSinceEpoch ~/ 1000,
+    'duration': duration.inMilliseconds,
+    'width': width,
+    'height': height,
+    'mime': mimeType,
+    'folder': folder,
+    'volume': volume,
+    'artist': artist,
+    'album': album,
+  };
 
   /// `content://` URI; the only handle the app keeps for a file.
   final String uri;
@@ -87,8 +117,7 @@ class MediaItem {
   /// Identifies the folder across storage volumes (phone vs SD card).
   String get folderKey => '$volume:$folder';
 
-  bool get isOnSdCard =>
-      volume != 'external_primary' && volume != 'external';
+  bool get isOnSdCard => volume != 'external_primary' && volume != 'external';
 
   @override
   bool operator ==(Object other) => other is MediaItem && other.uri == uri;
@@ -116,18 +145,20 @@ class MediaFolder {
 
   int count(MediaKind kind) => items.where((i) => i.kind == kind).length;
 
-  DateTime get latest => items
-      .map((i) => i.dateAdded)
-      .reduce((a, b) => a.isAfter(b) ? a : b);
+  DateTime get latest =>
+      items.map((i) => i.dateAdded).reduce((a, b) => a.isAfter(b) ? a : b);
 }
 
 /// What to open in a full-screen viewer: a list and the starting position.
 @immutable
 class PlaybackRequest {
-  const PlaybackRequest(this.items, this.index);
+  const PlaybackRequest(this.items, this.index, {this.secure = false});
 
   final List<MediaItem> items;
   final int index;
+
+  /// Vault content: no history, no picture-in-picture, closes on lock.
+  final bool secure;
 }
 
 enum MediaSort {
@@ -160,15 +191,13 @@ List<MediaItem> sortAndFilter(
             .toList();
   int byName(MediaItem a, MediaItem b) =>
       a.displayTitle.toLowerCase().compareTo(b.displayTitle.toLowerCase());
-  result.sort(
-    switch (sort) {
-      MediaSort.newest => (a, b) => b.dateAdded.compareTo(a.dateAdded),
-      MediaSort.oldest => (a, b) => a.dateAdded.compareTo(b.dateAdded),
-      MediaSort.name => byName,
-      MediaSort.largest => (a, b) => b.size.compareTo(a.size),
-      MediaSort.longest => (a, b) => b.duration.compareTo(a.duration),
-    },
-  );
+  result.sort(switch (sort) {
+    MediaSort.newest => (a, b) => b.dateAdded.compareTo(a.dateAdded),
+    MediaSort.oldest => (a, b) => a.dateAdded.compareTo(b.dateAdded),
+    MediaSort.name => byName,
+    MediaSort.largest => (a, b) => b.size.compareTo(a.size),
+    MediaSort.longest => (a, b) => b.duration.compareTo(a.duration),
+  });
   return result;
 }
 

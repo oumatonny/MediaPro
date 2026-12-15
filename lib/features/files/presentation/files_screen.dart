@@ -9,16 +9,19 @@ import '../../../core/permissions/permission_service.dart';
 import '../../../core/widgets/state_message.dart';
 import '../../library/application/media_library.dart';
 import '../../library/domain/media_item.dart';
+import '../../library/presentation/media_actions.dart';
 import '../../library/presentation/media_widgets.dart';
 import '../../library/presentation/open_media.dart';
+import 'device_files.dart';
 
-enum _FilesTab { folders, photos }
+enum _FilesTab { folders, photos, device }
 
-/// Media grouped by folder, plus a photo grid (design.md §4.6).
+/// Media grouped by folder, a photo grid, and the device file manager
+/// (design.md §4.6).
 ///
-/// Built from Android's media index, so it lists folders that contain
-/// videos, music or photos. General file management (documents, copy/move)
-/// comes with folder access through the Storage Access Framework.
+/// Folders and Photos come from Android's media index. Device manages any
+/// file inside folders the user opens through the Storage Access
+/// Framework, plus storage tools.
 class FilesScreen extends ConsumerStatefulWidget {
   const FilesScreen({super.key});
 
@@ -32,7 +35,16 @@ class _FilesScreenState extends ConsumerState<FilesScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Files')),
+      appBar: AppBar(
+        title: const Text('Files'),
+        actions: [
+          IconButton(
+            tooltip: 'Search',
+            onPressed: () => context.push(AppRoutes.search),
+            icon: const Icon(Icons.search_rounded),
+          ),
+        ],
+      ),
       body: Column(
         children: [
           Padding(
@@ -49,21 +61,28 @@ class _FilesScreenState extends ConsumerState<FilesScreen> {
                   label: Text('Photos'),
                   icon: Icon(Icons.photo_library_outlined),
                 ),
+                ButtonSegment(
+                  value: _FilesTab.device,
+                  label: Text('Device'),
+                  icon: Icon(Icons.sd_storage_outlined),
+                ),
               ],
               selected: {_tab},
               onSelectionChanged: (s) => setState(() => _tab = s.first),
             ),
           ),
           Expanded(
-            child: LibraryGate(
-              subject: _tab == _FilesTab.folders ? 'files' : 'photos',
-              builder: (context, library) => RefreshIndicator(
-                onRefresh: () => ref.refresh(mediaLibraryProvider.future),
-                child: _tab == _FilesTab.folders
-                    ? _FolderList(library: library)
-                    : _PhotoGrid(items: library.images, library: library),
-              ),
-            ),
+            child: _tab == _FilesTab.device
+                ? const DeviceStorageView()
+                : LibraryGate(
+                    subject: _tab == _FilesTab.folders ? 'files' : 'photos',
+                    builder: (context, library) => RefreshIndicator(
+                      onRefresh: () => ref.refresh(mediaLibraryProvider.future),
+                      child: _tab == _FilesTab.folders
+                          ? _FolderList(library: library)
+                          : _PhotoGrid(items: library.images, library: library),
+                    ),
+                  ),
           ),
         ],
       ),
@@ -122,7 +141,11 @@ class _FolderList extends StatelessWidget {
             color: palette.warning,
             size: 32,
           ),
-          title: Text(folder.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          title: Text(
+            folder.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
           subtitle: Text(
             counts,
             maxLines: 1,
@@ -177,6 +200,7 @@ class _PhotoGrid extends ConsumerWidget {
             itemBuilder: (context, i) => PhotoCell(
               item: sorted[i],
               onTap: () => openMedia(context, ref, sorted, i),
+              onLongPress: () => showMediaActions(context, ref, sorted, i),
             ),
           ),
         ),
@@ -212,9 +236,8 @@ class _FolderScreenState extends ConsumerState<FolderScreen> {
             Text(folder.name),
             Text(
               folder.path.isEmpty ? 'Storage root' : folder.path,
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: palette.textSecondary),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: palette.textSecondary),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -237,11 +260,22 @@ class _FolderScreenState extends ConsumerState<FolderScreen> {
                     itemBuilder: (context, i) {
                       final item = items[i];
                       void open() => openMedia(context, ref, items, i);
+                      void actions() =>
+                          showMediaActions(context, ref, items, i);
                       return switch (item.kind) {
-                        MediaKind.video => VideoTile(item: item, onTap: open),
-                        MediaKind.audio => AudioTile(item: item, onTap: open),
+                        MediaKind.video => VideoTile(
+                          item: item,
+                          onTap: open,
+                          onLongPress: actions,
+                        ),
+                        MediaKind.audio => AudioTile(
+                          item: item,
+                          onTap: open,
+                          onLongPress: actions,
+                        ),
                         MediaKind.image => ListTile(
                           onTap: open,
+                          onLongPress: actions,
                           leading: ThumbBox(item: item, width: 56, height: 56),
                           title: Text(
                             item.name,

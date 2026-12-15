@@ -50,46 +50,51 @@ Rules:
 
 ## 4. Dependencies
 
-### In use (Phase 1)
+### In use
 
-| Package | Version | Why | Size impact |
-|---|---|---|---|
-| `flutter_riverpod` | ^3.5.0 | One state-management approach for the whole app; testable overrides. | Dart only |
-| `go_router` | ^18.2.1 | Official routing package; `StatefulShellRoute` keeps each tab's stack and scroll position. | Dart only |
-| `shared_preferences` | ^2.5.6 | Small UI preferences (`SharedPreferencesWithCache`, allow-listed keys). | Small (DataStore) |
-| `permission_handler` | ^13.1.1 | Runtime media and notification permission prompts and status. | Small |
-| `image_picker` | ^1.2.4 | Android Photo Picker for the custom theme image (needs no storage permission). | Small |
-| `path_provider` | ^2.1.6 | App-private directory for the stored theme image. | Small |
-| `local_auth` | ^3.0.3 | Fingerprint/face unlock through `BiometricPrompt`. Requires `FlutterFragmentActivity`. | Small |
-
-Native code (no extra dependency): `MainActivity.kt` exposes `mediapro/platform` (API level) and `mediapro/vault_lock` (PIN verifier, lockouts, `FLAG_SECURE`), implemented in `VaultLock.kt`.
-
-Removed: `cupertino_icons` (iOS-only glyph font; the app uses Material icons).
-
-### Planned (validate before adoption, at the start of each phase)
-
-| Need | Candidate | Reason / size rationale |
+| Package | Why | Licence |
 |---|---|---|
-| Video playback | `video_player` (Android: ExoPlayer/Media3) | Uses Android's Media3. ~1–2 MB of dex. **Rejected for now:** `media_kit` (bundles libmpv/FFmpeg, ~20–30 MB per ABI; would exceed the APK budget alone). |
-| Audio playback | `just_audio` + `audio_service` | Also Media3; shares the ExoPlayer code with video. `audio_service` provides the media session, foreground service and notification controls. |
-| Media library DB | `sqflite` | Uses Android's built-in SQLite: no native library added. Drift/Isar ship their own native binaries. |
-| Media discovery | Platform channel to `MediaStore` (Kotlin) | Small, exact control over projections and scoped-storage behaviour; evaluate `on_audio_query`/`photo_manager` only if they save real work. |
-| Folder access | Platform channel to SAF (`ACTION_OPEN_DOCUMENT_TREE`, `DocumentsContract`) with persisted URI permissions | Document URIs are not file paths; a thin Kotlin layer avoids path assumptions. |
-| Thumbnails | `ContentResolver.loadThumbnail` (API 29+) / `MediaMetadataRetriever` via platform channel | No extra dependency. |
-| Vault crypto | Kotlin `javax.crypto` AES-256-GCM + Android Keystore via platform channel | Platform-vetted (Conscrypt/BoringSSL), hardware-backed keys where available, **zero** APK cost. Pure-Dart AES is slower and less reviewed. |
-| Share | `share_plus` | Android share sheet. |
-| ZIP | `archive` (pure Dart), after security review (zip-slip, size limits) | Phase 6. |
+| `flutter_riverpod` | One state-management approach for the whole app; testable overrides. | MIT |
+| `go_router` | Official routing; `StatefulShellRoute` keeps each tab's stack and scroll position. | BSD-3 |
+| `shared_preferences` | Small preferences (`SharedPreferencesWithCache`, allow-listed keys). | BSD-3 |
+| `permission_handler` | Runtime media and notification permission prompts and status. | MIT |
+| `image_picker` | Android Photo Picker for the custom theme image (no storage permission). | Apache-2.0 / BSD-3 |
+| `path_provider` | App-private directories (theme image, user data, library cache). | BSD-3 |
+| `video_player` | Video playback on Android's Media3. | BSD-3 |
+| `just_audio` | Music playback, gapless queue, Android equalizer. | MIT |
+| `audio_service` | Media session, foreground service, notification and lock-screen controls. | MIT |
+| `audio_session` | Audio focus, interruptions, headphone unplug. | MIT |
+
+Native code (no extra dependency) in `android/app/src/main/kotlin/com/mediapro/mediapro/`:
+
+- `MediaStoreBridge.kt`: the media library;
+- `SafFiles.kt`: the file manager;
+- `VaultLock.kt`, `VaultBiometric.kt`, `VaultCrypto.kt`, `VaultStore.kt` and `VaultProvider.kt`: the Private Vault;
+- the `MainActivity.kt` platform helpers: brightness, volume, PiP, share and storage.
+
+The only extra AndroidX library is `androidx.biometric` (BiometricPrompt with CryptoObject); it replaced `local_auth`.
+
+Rejected:
+
+- `media_kit`: bundles libmpv/FFmpeg, about 20–30 MB per ABI.
+- `sqflite`: the library cache and user data are small JSON files.
+- `archive`: ZIP is done natively with `java.util.zip` and explicit limits.
+- `share_plus`: replaced by a platform channel.
+- Removed: `cupertino_icons`.
+
+Dependency versions are pinned in `pubspec.lock`. Before upgrading `just_audio`, check that its Media3 version still matches the one `video_player` resolves.
 
 ## 5. APK size budget
 
-Measured on 2026-12-15 (with media library and `video_player`/Media3; release, R8 + resource shrinking, compressed native libs):
+Measured on 2026-12-15 with all features (release, R8 + resource shrinking, compressed native libs, signed with the upload key):
 
 | Artifact | Size |
 |---|---|
-| `app-arm64-v8a-release.apk` | 9.7 MB |
-| `app-armeabi-v7a-release.apk` | 9.3 MB |
-| `app-x86_64-release.apk` | 9.9 MB |
-| Universal `app-release.apk` (3 ABIs) | 25.1 MB |
+| `app-arm64-v8a-release.apk` | 10.6 MB |
+| `app-armeabi-v7a-release.apk` | 10.3 MB |
+| `app-x86_64-release.apk` | 10.8 MB |
+| Universal `app-release.apk` (3 ABIs) | 27.7 MB |
+| `app-release.aab` (Play delivers per-device splits from it) | 59.6 MB |
 
 Before native-library compression, arm64 was 17.4 MB. The size measures used:
 - `isMinifyEnabled` + `isShrinkResources` (R8) for release.
@@ -102,14 +107,14 @@ Per-ABI headroom is about 20 MB. Every new dependency must report its size delta
 ## 6. Android configuration
 
 - `applicationId`: `com.mediapro.app` (Kotlin namespace kept as `com.mediapro.mediapro`; changing it only affects generated code).
-- `minSdk` **26** (Android 8.0): needed for `PBKDF2WithHmacSHA256` in the vault PIN verifier. `targetSdk`: Flutter default (36). `compileSdk` **37**: required by `permission_handler` 13 (AGP 9.1 warning suppressed in `gradle.properties`). Final `minSdk` is decided after the Phase 0 prototypes (`audio_service`, `local_auth` and `loadThumbnail` each have floors; API 29 would simplify scoped storage and thumbnails).
-- `android:allowBackup="false"`: app data, and later vault material, is excluded from Android backup and device-transfer. Revisit with explicit `dataExtractionRules` if non-vault settings backup is wanted.
-- Permissions: `READ_MEDIA_VIDEO`, `READ_MEDIA_AUDIO`, `READ_MEDIA_IMAGES` (Android 13+), `READ_EXTERNAL_STORAGE` (`maxSdkVersion=32`), `POST_NOTIFICATIONS`, and `USE_BIOMETRIC` (merged from `local_auth`). Android has no install-time prompt for these. They are requested on the first-launch "Allow access" screen with an explanation, can be skipped, and are shown with grant/settings actions in Settings → Access. No `MANAGE_EXTERNAL_STORAGE`. Debug/profile manifests carry `INTERNET` only for Flutter tooling.
-- Release signing still uses the debug key. A real upload key is configured in Phase 11 and never committed.
+- `minSdk` **26** (Android 8.0): needed for `PBKDF2WithHmacSHA256` in the vault PIN verifier. `targetSdk`: Flutter default (36). `compileSdk` **37**: required by `permission_handler` 13 (AGP 9.1 warning suppressed in `gradle.properties`). `minSdk` 26 is final: it covers `audio_service`, `androidx.biometric`, `ContentResolver.openProxyFileDescriptor` (vault playback, API 26) and SAF `DocumentsContract` operations. Features newer than API 26 are gated at runtime: `createDeleteRequest` (API 30), `loadThumbnail` (API 29), `ImageDecoder` (API 28) and PiP parameters.
+- `android:allowBackup="false"` plus `res/xml/data_extraction_rules.xml`, which excludes every domain from cloud backup and device transfer (Android 12+).
+- Permissions: see `docs/permissions.md` for the full review. Runtime permissions are requested on the first-launch "Allow access" screen, can be skipped, and are shown with grant/settings actions in Settings → Access. No `MANAGE_EXTERNAL_STORAGE`.
+- Release signing: `android/key.properties` (gitignored) points at an upload keystore kept outside the repository. Without it, release builds fall back to the debug key so that clones still build.
 
-## 7. Open validation work (Phase 0, needs a physical device)
+## 7. Open validation work (needs a physical device)
 
-These are not done. No device was connected during Phase 0/1.
+The features below are implemented, but none has been run on a phone yet; no device has been connected during development.
 
 1. Video playback prototype: `video_player` with local `content://` URIs, H.264/HEVC/VP9, subtitles.
 2. Background audio prototype: `just_audio` + `audio_service`, notification and lock-screen controls, focus loss, headset unplug.
@@ -131,7 +136,7 @@ Re-run after changing the geometry: `python tool/generate_brand_assets.py`.
 
 ## 10. Vault lock
 
-See `vault-threat-model.md` §"Implemented". In short: the PIN is never stored. It is checked against `HMAC(Keystore key, PBKDF2-SHA256(PIN, salt, 310k))`, with growing lockouts after 5 failures. Fingerprint unlock uses `BiometricPrompt` as a gate (not yet bound to a crypto key). Auto-lock happens on background, on leaving the tab and after 2 minutes idle. `FLAG_SECURE` is set while unlocked.
+See `vault-threat-model.md` §"Implemented". In short: the PIN is never stored. It is checked against `HMAC(Keystore key, PBKDF2-SHA256(PIN, salt, 310k))`, with growing lockouts after 5 failures. Fingerprint unlock releases a Keystore key through `BiometricPrompt` with a `CryptoObject`, which unwraps the vault's data key. Auto-lock happens on background, on leaving the tab and after 2 minutes idle. `FLAG_SECURE` is set while unlocked.
 
 ## 11. Media library and playback
 
@@ -139,5 +144,28 @@ See `vault-threat-model.md` §"Implemented". In short: the PIN is never stored. 
 - **Thumbnails:** `ContentResolver.loadThumbnail` (API 29+), or the legacy thumbnail APIs / `MediaMetadataRetriever` artwork on API 26-28. JPEG bytes cached in a 400-entry in-memory LRU (`ThumbnailCache`).
 - **Photos:** decoded natively (`ImageDecoder` on API 28+, so HEIC works and EXIF rotation is applied), max 2560 px.
 - **State:** `mediaLibraryProvider` (FutureProvider) checks the permission first, queries the three kinds in parallel and tolerates one kind failing (partial access). It is invalidated on app resume, after permission requests and on pull-to-refresh.
-- **Playback:** `video_player` (Media3/ExoPlayer) for both video and music, so there is no second audio engine. `AudioController` (Riverpod Notifier) owns the music queue and uses `allowBackgroundPlayback`. **Not yet:** media session, foreground service, notification/lock-screen controls. Android may stop background music when it reclaims memory; that needs `audio_service` (Phase 5).
-- **Vault separation:** vault files will live in app-private storage, which MediaStore never indexes, so they can't appear in the library.
+- **Video:** `video_player` (Media3). Audio tracks via `getAudioTracks`/`selectAudioTrack`; SRT/WebVTT subtitles read through `readText` (4 MB cap) with a ±offset; PiP through the platform channel. HTTPS streams use `networkUrl`, and plain http is refused.
+- **Music:** `just_audio` (playback, gapless queue, `AndroidEqualizer`) + `audio_service` (media session, `mediaPlayback` foreground service, notification and lock-screen controls) + `audio_session` (focus, becoming-noisy). `MediaProAudioHandler` implements the `AudioEngine` interface, and tests use a fake. `AudioController` restores the last queue paused on launch.
+- **Library cache:** `LibraryCache` stores the last scan as JSON in app support storage, so the library shows instantly and rescans in the background. The scan is cancellable through a `CancellationSignal`.
+- **Vault separation:** vault files live in `noBackupFilesDir`, which MediaStore never indexes, so they can't appear in the library.
+
+## 12. User data
+
+`UserDataStore` keeps playlists, favourites, recently played, video positions and the saved queue in `user_data.json`. Saves are debounced (600 ms) and atomic, and the file is versioned (`schema`; `UserData.migrate`). A file that can't be read is renamed to `.unreadable` rather than overwritten. Preferences carry their own `prefsSchemaVersion` and `migratePreferences`.
+
+## 13. File manager
+
+`SafFiles.kt` (`mediapro/files`) works only on folders granted through `ACTION_OPEN_DOCUMENT_TREE`, which are persisted with `takePersistableUriPermission`. It provides:
+
+- list, stat, create, rename and delete;
+- copy and move, using provider-side `moveDocument` when possible and a streamed copy otherwise. Conflicts are handled as skip, replace or keep both, and operations report progress and can be cancelled;
+- ZIP and unzip, guarded against zip slip, more than 20,000 entries and more than 8 GB of output;
+- bounded name search.
+
+Library files are deleted through `MediaStore.createDeleteRequest`, so Android confirms each deletion.
+
+## 14. Decisions
+
+- **Media conversion: not included.** Converting formats needs FFmpeg or similar native codecs. That would add 15–40 MB per ABI, break the 30 MB budget and bring GPL/LGPL and codec-patent obligations. Android's Media3 already plays every format the device supports. Revisit only as a separate optional download.
+- **Network streaming: HTTPS only.** Supported: progressive HTTPS video and HLS/DASH as far as Media3 supports them. Not supported: plain http, SMB/DLNA/FTP, and credentials in URLs. Stream addresses are not stored in history.
+- **Duplicates:** candidates are grouped by exact size, then compared by SHA-256 of the size plus the first and last megabyte. Only media in the library is checked, and only on the device.

@@ -2,12 +2,24 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:video_player/video_player.dart';
 
-import '../../../core/logging/app_logger.dart';
+import '../../../core/storage/user_data.dart';
+import '../../library/application/media_library.dart';
 import '../../library/domain/media_item.dart';
+import '../../settings/application/app_settings.dart';
+import 'audio_engine.dart';
 
-enum LoopMode { off, all, one }
+export 'audio_engine.dart' show RepeatSetting;
+
+/// When the sleep timer stops playback.
+@immutable
+class SleepTimer {
+  const SleepTimer.at(DateTime this.at) : endOfTrack = false;
+  const SleepTimer.endOfTrack() : at = null, endOfTrack = true;
+
+  final DateTime? at;
+  final bool endOfTrack;
+}
 
 @immutable
 class AudioState {
@@ -18,7 +30,10 @@ class AudioState {
     this.buffering = false,
     this.position = Duration.zero,
     this.duration = Duration.zero,
-    this.repeat = LoopMode.off,
+    this.repeat = RepeatSetting.off,
+    this.shuffle = false,
+    this.hasNext = false,
+    this.sleep,
     this.error,
   });
 
@@ -28,15 +43,16 @@ class AudioState {
   final bool buffering;
   final Duration position;
   final Duration duration;
-  final LoopMode repeat;
+  final RepeatSetting repeat;
+  final bool shuffle;
+  final bool hasNext;
+  final SleepTimer? sleep;
 
   /// User-facing message when the current track can't be played.
   final String? error;
 
   MediaItem? get current =>
       index >= 0 && index < queue.length ? queue[index] : null;
-
-  bool get hasNext => index < queue.length - 1 || repeat == LoopMode.all;
 
   AudioState copyWith({
     List<MediaItem>? queue,
@@ -45,7 +61,10 @@ class AudioState {
     bool? buffering,
     Duration? position,
     Duration? duration,
-    LoopMode? repeat,
+    RepeatSetting? repeat,
+    bool? shuffle,
+    bool? hasNext,
+    SleepTimer? Function()? sleep,
     String? Function()? error,
   }) => AudioState(
     queue: queue ?? this.queue,
@@ -55,166 +74,164 @@ class AudioState {
     position: position ?? this.position,
     duration: duration ?? this.duration,
     repeat: repeat ?? this.repeat,
+    shuffle: shuffle ?? this.shuffle,
+    hasNext: hasNext ?? this.hasNext,
+    sleep: sleep != null ? sleep() : this.sleep,
     error: error != null ? error() : this.error,
   );
 }
 
-/// Creates the platform player; replaceable in tests.
-typedef PlayerFactory = VideoPlayerController Function(MediaItem item);
-
-final playerFactoryProvider = Provider<PlayerFactory>(
-  (ref) => (item) => VideoPlayerController.contentUri(
-    Uri.parse(item.uri),
-    // Music keeps playing while the app is in the background.
-    videoPlayerOptions: VideoPlayerOptions(allowBackgroundPlayback: true),
-  ),
-);
-
-/// Music playback with a queue. Uses Android's Media3 player through
-/// `video_player`, so no extra audio engine is bundled.
+/// Music playback state for the UI: queue, favourites/history updates,
+/// sleep timer. Playback itself runs in [AudioEngine].
 class AudioController extends Notifier<AudioState> {
-  VideoPlayerController? _player;
-  bool _advancing = false;
+  StreamSubscription<EngineState>? _sub;
+  Timer? _sleepTimer;
+  bool _restored = false;
+
+  AudioEngine get _engine => ref.read(audioEngineProvider);
 
   @override
   AudioState build() {
-    ref.onDispose(() => unawaited(_release()));
+    _sub = _engine.states.listen(_onEngine);
+    ref.onDispose(() {
+      unawaited(_sub?.cancel());
+      _sleepTimer?.cancel();
+    });
+    // Restore the last queue (paused) once the library is known.
+    ref.listen(mediaLibraryProvider, (_, next) {
+      final lib = next.value;
+      if (lib != null) _restore(lib);
+    });
     return const AudioState();
+  }
+
+  void _restore(MediaLibrary library) {
+    if (_restored || state.queue.isNotEmpty) return;
+    _restored = true;
+    final saved = ref.read(userDataProvider).queue;
+    final items = [for (final uri in saved.uris) ?library.byUri[uri]];
+    if (items.isEmpty) return;
+    final index = saved.index.clamp(0, items.length - 1);
+    state = state.copyWith(queue: items, index: index);
+    unawaited(_engine.setQueue(items, index, autoplay: false));
+  }
+
+  void _onEngine(EngineState e) {
+    final previousIndex = state.index;
+    final index = e.index ?? state.index;
+    state = state.copyWith(
+      index: index,
+      playing: e.playing,
+      buffering: e.buffering,
+      position: e.position,
+      duration: e.duration ?? state.current?.duration ?? Duration.zero,
+      hasNext: e.hasNext,
+      error: () => e.error,
+    );
+    if (index != previousIndex) {
+      _trackChanged();
+      if (state.sleep?.endOfTrack ?? false) {
+        // The previous track ended: honour "stop at end of track".
+        unawaited(_engine.pause());
+        state = state.copyWith(sleep: () => null);
+      }
+    }
+    if (e.completed && (state.sleep?.endOfTrack ?? false)) {
+      state = state.copyWith(sleep: () => null);
+    }
+  }
+
+  void _trackChanged() {
+    final item = state.current;
+    if (item == null) return;
+    final user = ref.read(userDataProvider.notifier);
+    if (ref.read(appSettingsProvider).keepHistory) user.markPlayed(item.uri);
+    user.saveQueue([for (final i in state.queue) i.uri], state.index);
   }
 
   Future<void> playQueue(List<MediaItem> items, int index) async {
     if (items.isEmpty) return;
-    state = state.copyWith(queue: List.unmodifiable(items));
-    await _load(index.clamp(0, items.length - 1));
+    _restored = true;
+    final i = index.clamp(0, items.length - 1);
+    state = state.copyWith(
+      queue: List.unmodifiable(items),
+      index: i,
+      position: Duration.zero,
+      duration: items[i].duration,
+      error: () => null,
+    );
+    _trackChanged();
+    await _engine.setQueue(items, i);
   }
 
   Future<void> togglePlay() async {
-    final player = _player;
-    if (player == null) {
-      if (state.current != null) await _load(state.index);
-      return;
-    }
-    if (player.value.isPlaying) {
-      await player.pause();
+    if (state.current == null) return;
+    if (state.playing) {
+      await _engine.pause();
     } else {
-      if (player.value.isCompleted) await player.seekTo(Duration.zero);
-      await player.play();
+      await _engine.play();
     }
   }
 
-  Future<void> pause() async => _player?.pause();
+  Future<void> pause() => _engine.pause();
 
   Future<void> seek(Duration position) async {
-    await _player?.seekTo(position);
     state = state.copyWith(position: position);
+    await _engine.seek(position);
   }
 
-  Future<void> next() async {
-    if (state.queue.isEmpty) return;
-    final last = state.index >= state.queue.length - 1;
-    if (last && state.repeat != LoopMode.all) return;
-    await _load(last ? 0 : state.index + 1);
-  }
+  Future<void> next() => _engine.next();
 
   /// Restarts the track if it has played a few seconds, else goes back.
   Future<void> previous() async {
-    if (state.position > const Duration(seconds: 3) || state.index == 0) {
+    if (state.position > const Duration(seconds: 3)) {
       await seek(Duration.zero);
-      return;
+    } else {
+      await _engine.previous();
     }
-    await _load(state.index - 1);
   }
 
-  Future<void> jumpTo(int index) => _load(index);
+  Future<void> jumpTo(int index) => _engine.skipToIndex(index);
 
-  void cycleRepeat() => state = state.copyWith(
-    repeat: LoopMode.values[(state.repeat.index + 1) %
-        LoopMode.values.length],
-  );
+  void cycleRepeat() {
+    final next = RepeatSetting
+        .values[(state.repeat.index + 1) % RepeatSetting.values.length];
+    state = state.copyWith(repeat: next);
+    unawaited(_engine.setRepeat(next));
+  }
+
+  void toggleShuffle() {
+    state = state.copyWith(shuffle: !state.shuffle);
+    unawaited(_engine.setShuffle(state.shuffle));
+  }
+
+  /// Stops playback after [after], or at the end of the current track when
+  /// [after] is null. Pass `cancel: true` to turn the timer off.
+  void setSleepTimer(Duration? after, {bool cancel = false}) {
+    _sleepTimer?.cancel();
+    if (cancel) {
+      state = state.copyWith(sleep: () => null);
+      return;
+    }
+    if (after == null) {
+      state = state.copyWith(sleep: () => const SleepTimer.endOfTrack());
+      return;
+    }
+    state = state.copyWith(
+      sleep: () => SleepTimer.at(DateTime.now().add(after)),
+    );
+    _sleepTimer = Timer(after, () {
+      unawaited(_engine.pause());
+      state = state.copyWith(sleep: () => null);
+    });
+  }
 
   /// Stops playback and clears the queue (hides the mini player).
   Future<void> stop() async {
-    await _release();
-    state = AudioState(repeat: state.repeat);
-  }
-
-  Future<void> _load(int index) async {
-    await _release();
-    final item = state.queue[index];
-    final player = ref.read(playerFactoryProvider)(item);
-    _player = player;
-    _advancing = false;
-    state = state.copyWith(
-      index: index,
-      position: Duration.zero,
-      duration: item.duration,
-      playing: false,
-      buffering: true,
-      error: () => null,
-    );
-    try {
-      await player.initialize();
-    } on Object catch (e) {
-      AppLogger.warning('Audio', 'initialize failed: ${e.runtimeType}');
-      if (_player == player) {
-        _player = null;
-        state = state.copyWith(
-          buffering: false,
-          error: () => "This file can't be played.",
-        );
-      }
-      await player.dispose();
-      return;
-    }
-    if (_player != player) {
-      // A newer track was requested while this one was loading.
-      await player.dispose();
-      return;
-    }
-    player.addListener(_onTick);
-    await player.play();
-  }
-
-  void _onTick() {
-    final player = _player;
-    if (player == null) return;
-    final v = player.value;
-    if (v.hasError) {
-      state = state.copyWith(
-        playing: false,
-        buffering: false,
-        error: () => "This file can't be played.",
-      );
-      return;
-    }
-    state = state.copyWith(
-      playing: v.isPlaying,
-      buffering: v.isBuffering,
-      position: v.position,
-      duration: v.duration > Duration.zero ? v.duration : null,
-    );
-    if (v.isCompleted && !_advancing) {
-      _advancing = true;
-      unawaited(_onCompleted());
-    }
-  }
-
-  Future<void> _onCompleted() async {
-    if (state.repeat == LoopMode.one) {
-      await _player?.seekTo(Duration.zero);
-      await _player?.play();
-      _advancing = false;
-    } else if (state.hasNext) {
-      await next();
-    }
-  }
-
-  Future<void> _release() async {
-    final player = _player;
-    _player = null;
-    if (player == null) return;
-    player.removeListener(_onTick);
-    await player.dispose();
+    _sleepTimer?.cancel();
+    await _engine.stopPlayback();
+    ref.read(userDataProvider.notifier).saveQueue(const [], 0);
+    state = AudioState(repeat: state.repeat, shuffle: state.shuffle);
   }
 }
 

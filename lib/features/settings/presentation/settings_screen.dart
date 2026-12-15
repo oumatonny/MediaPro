@@ -12,6 +12,7 @@ import '../../../core/widgets/app_dialogs.dart';
 import '../../../core/widgets/brand_mark.dart';
 import '../../library/application/media_library.dart';
 import '../domain/theme_settings.dart';
+import 'preference_sections.dart';
 import 'theme_controller.dart';
 
 /// Settings (design.md §4.11). Only working controls are shown.
@@ -39,9 +40,15 @@ class SettingsScreen extends ConsumerWidget {
           const _PresetGrid(),
           const SizedBox(height: AppSpacing.sm + 4),
           const _ImageThemeCard(),
+          const SectionHeader(title: 'Playback'),
+          const PlaybackSettingsCard(),
+          const SectionHeader(title: 'Library and files'),
+          const LibrarySettingsCard(),
           const SectionHeader(title: 'Access'),
           const _AccessCard(),
           const SectionHeader(title: 'Privacy'),
+          const PrivacySettingsCard(),
+          const SizedBox(height: AppSpacing.sm),
           AppCard(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -63,21 +70,35 @@ class SettingsScreen extends ConsumerWidget {
               ],
             ),
           ),
+          const SectionHeader(title: 'Storage'),
+          const StorageSettingsCard(),
           const SectionHeader(title: 'About'),
           AppCard(
             padding: EdgeInsets.zero,
-            child: ListTile(
-              leading: const Icon(Icons.description_outlined),
-              title: const Text('Open-source licences'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => showLicensePage(
-                context: context,
-                applicationName: 'MediaPro',
-                applicationIcon: const Padding(
-                  padding: EdgeInsets.all(AppSpacing.md),
-                  child: BrandMark(size: 56),
+            child: Column(
+              children: [
+                const VersionTile(),
+                ListTile(
+                  leading: const Icon(Icons.description_outlined),
+                  title: const Text('Open-source licences'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => showLicensePage(
+                    context: context,
+                    applicationName: 'MediaPro',
+                    applicationIcon: const Padding(
+                      padding: EdgeInsets.all(AppSpacing.md),
+                      child: BrandMark(size: 56),
+                    ),
+                  ),
                 ),
-              ),
+                const ListTile(
+                  leading: Icon(Icons.help_outline_rounded),
+                  title: Text('Help and feedback'),
+                  subtitle: Text(
+                    'Report problems at github.com/oumatonny/MediaPro/issues',
+                  ),
+                ),
+              ],
             ),
           ),
         ],

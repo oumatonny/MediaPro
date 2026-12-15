@@ -2,6 +2,49 @@
 
 ## Unreleased
 
+### Music
+- Background playback with notification and lock-screen controls (`just_audio` + `audio_service`). Pauses when headphones are unplugged or Bluetooth disconnects, and handles calls and other apps' audio.
+- Music library with Songs, Albums, Artists, Folders and Playlists tabs, plus shuffle-all.
+- Playlists: create, rename, delete, add, remove and drag to reorder. Also Favourites and Recently played.
+- Now Playing: shuffle, repeat, favourite, add to playlist, sleep timer (15/30/45/60 min or end of track) and equalizer (on devices that have one).
+- The last queue is restored, paused, when MediaPro starts.
+
+### Video
+- Swipe gestures: seek, left-side brightness, right-side volume (can be turned off).
+- Subtitles (SRT/WebVTT) with timing offset and size, and audio-track selection.
+- Orientation lock, screen lock, picture-in-picture and aspect modes.
+- Resume where you stopped, with "Start over", and a "Continue watching" list.
+- HTTPS network streams. Clear messages for missing, moved or unsupported files.
+
+### Files
+- Files → Device:
+  - storage usage, folders you opened, and "Open a folder" (Android folder picker, persisted);
+  - browse with breadcrumbs, grid or list, and thumbnails;
+  - create folder, rename, delete permanently (with confirmation), share and details;
+  - multi-select;
+  - copy and move with Skip / Replace / Keep both, progress, cancel and a summary of failures;
+  - zip and unzip, with protection against unsafe archives;
+  - search, a hidden-files option and a `.nomedia` explanation.
+- Storage analyzer and duplicate finder.
+- Long-press any video, song or photo for Play, Favourite, Add to playlist, Share, Details, Move to Private Vault and Delete. Delete uses Android's own confirmation.
+- Global search across videos, music, photos, playlists and folders, plus documents in the folders you opened. The vault is never searched.
+- The library opens instantly from a cache, rescans in the background, and can be stopped.
+
+### Private Vault
+- Real file encryption: AES-256-GCM in 64 KB authenticated chunks, a random data key wrapped by a key derived from your PIN and an Android Keystore key, and files on disk named by random ids.
+- Fingerprint unlock now uses a Keystore key that needs biometric authentication to release the data key. Enrolling a new fingerprint turns it off safely. **Turn fingerprint unlock on again after updating.**
+- Import from the picker or the library, with progress, cancel, a low-storage check and an offer to delete the originals.
+- Folders and categories; rename, move, export (decrypt to a folder you choose) and permanent delete.
+- In-app photo viewer and player streaming straight from the encrypted file. Vault media never appears in notifications.
+- Configurable auto-lock (30 s to 10 min).
+
+### Settings and app
+- New settings: playback, library and files, privacy (history, vault timeout), storage (caches), version and help.
+- Accessibility: contrast fixes (button text on the primary colour, selected segments), tests for tap targets, labels and contrast, and layout at 200% text size.
+- Release builds are signed with MediaPro's upload key. **Uninstall older (debug-signed) builds before installing.**
+- Privacy policy, permissions review, store listing draft and release notes added.
+- Sizes: universal APK 27.7 MB, arm64 10.6 MB.
+
 ### Media library and playback
 - The app now reads your media: videos, music and photos from Android's media index (MediaStore), including SD cards on Android 10+. Read-only: no folder walking and no other apps' private storage. Ringtones and notification sounds are left out, and so are folders with a `.nomedia` file.
 - Player tab: Videos and Music lists with thumbnails, album art, duration, search and sort, plus pull-to-refresh. The library rescans whenever you return to the app.

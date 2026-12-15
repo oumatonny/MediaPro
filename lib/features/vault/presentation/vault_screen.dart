@@ -10,13 +10,11 @@ import '../../../core/widgets/app_dialogs.dart';
 import '../../../core/widgets/state_message.dart';
 import '../data/vault_lock_service.dart';
 import 'pin_pad.dart';
+import 'vault_home.dart';
 import 'vault_session.dart';
 
-/// Private Vault (design.md §4.8): locked with a PIN and, optionally, the
-/// user's fingerprint.
-///
-/// This phase implements the lock. Importing and encrypting files is the
-/// next vault step; until then the unlocked vault says so plainly.
+/// Private Vault (design.md §4.8): files encrypted on this phone, opened
+/// with a PIN or a fingerprint-bound key.
 class VaultScreen extends ConsumerWidget {
   const VaultScreen({super.key});
 
@@ -27,7 +25,7 @@ class VaultScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Private'),
+        title: const Text('Private Vault'),
         actions: [
           if (unlocked)
             IconButton(
@@ -46,7 +44,7 @@ class VaultScreen extends ConsumerWidget {
         VaultLockState.unlocked => Listener(
           behavior: HitTestBehavior.translucent,
           onPointerDown: (_) => ref.read(vaultSessionProvider.notifier).touch(),
-          child: const _VaultHome(),
+          child: const VaultHome(),
         ),
       },
     );
@@ -224,7 +222,19 @@ class _LockedViewState extends ConsumerState<_LockedView> {
 
   Future<void> _tryBiometric() async {
     if (!ref.read(vaultSessionProvider).canUseBiometric) return;
-    await ref.read(vaultSessionProvider.notifier).unlockWithBiometric();
+    final outcome = await ref
+        .read(vaultSessionProvider.notifier)
+        .unlockWithBiometric();
+    if (!mounted) return;
+    final message = switch (outcome) {
+      BiometricOutcome.invalidated =>
+        'Fingerprints changed on this phone, so fingerprint unlock was '
+            'turned off. Unlock with your PIN and turn it on again.',
+      BiometricOutcome.lockout => 'Too many attempts. Use your PIN.',
+      BiometricOutcome.failed => "Fingerprint didn't work. Use your PIN.",
+      _ => null,
+    };
+    if (message != null) setState(() => _error = message);
   }
 
   void _startLockout(Duration duration) {
@@ -383,160 +393,18 @@ class _PinLayout extends StatelessWidget {
   }
 }
 
-// -------------------------------------------------------------- Unlocked
+// ------------------------------------------------------------ Change PIN
 
-class _VaultHome extends ConsumerWidget {
-  const _VaultHome();
-
-  Future<void> _changePin(BuildContext context) async {
-    final changed = await Navigator.of(context)
-        .push<bool>(MaterialPageRoute(builder: (_) => const _ChangePinPage()));
-    if (changed == true && context.mounted) {
-      showAppSnackBar(context, 'PIN changed.');
-    }
-  }
-
-  Future<void> _reset(BuildContext context, WidgetRef ref) async {
-    final reset = await showConfirmDialog(
-      context,
-      title: 'Reset the vault?',
-      message:
-          'This removes your PIN and fingerprint unlock and permanently '
-          'erases everything stored in the vault. This cannot be undone.',
-      confirmLabel: 'Erase and reset',
-      destructive: true,
-    );
-    if (reset) await ref.read(vaultSessionProvider.notifier).resetVault();
-  }
+class ChangePinPage extends ConsumerStatefulWidget {
+  const ChangePinPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final palette = AppPalette.of(context);
-    final session = ref.watch(vaultSessionProvider);
-    final controller = ref.read(vaultSessionProvider.notifier);
-
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(
-        AppSpacing.md,
-        0,
-        AppSpacing.md,
-        AppSpacing.xl,
-      ),
-      children: [
-        AppCard(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              IconBadge(
-                icon: Icons.lock_open_rounded,
-                color: theme.colorScheme.secondary,
-              ),
-              const SizedBox(width: AppSpacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Vault unlocked', style: theme.textTheme.titleMedium),
-                    const SizedBox(height: AppSpacing.xs),
-                    Text(
-                      'Locks when you leave this tab, switch apps or after '
-                      '${VaultSessionController.idleTimeout.inMinutes} '
-                      'minutes without activity. Screenshots are blocked '
-                      'while it is open.',
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: palette.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SectionHeader(title: 'Files'),
-        AppCard(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              IconBadge(
-                icon: Icons.inventory_2_outlined,
-                color: theme.colorScheme.primary,
-              ),
-              const SizedBox(width: AppSpacing.md),
-              Expanded(
-                child: Text(
-                  'Importing files is not available yet. It will arrive with '
-                  'encrypted storage, so files you add are encrypted on '
-                  'this phone, not just hidden.',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: palette.textSecondary,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SectionHeader(title: 'Security'),
-        AppCard(
-          padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
-          child: Column(
-            children: [
-              ListTile(
-                leading: const Icon(Icons.pin_outlined),
-                title: const Text('Change PIN'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => _changePin(context),
-              ),
-              if (session.biometricAvailable)
-                SwitchListTile(
-                  secondary: const Icon(Icons.fingerprint),
-                  title: const Text('Unlock with fingerprint'),
-                  value: session.biometricEnabled,
-                  onChanged: (v) async {
-                    final ok = await controller.setBiometricEnabled(v);
-                    if (!ok && context.mounted) {
-                      showAppSnackBar(context, 'Fingerprint not confirmed.');
-                    }
-                  },
-                )
-              else
-                const ListTile(
-                  leading: Icon(Icons.fingerprint),
-                  title: Text('Fingerprint unlock unavailable'),
-                  subtitle: Text(
-                    'Add a fingerprint in Android settings to use it here.',
-                  ),
-                ),
-              ListTile(
-                leading: Icon(
-                  Icons.delete_forever_outlined,
-                  color: theme.colorScheme.error,
-                ),
-                title: Text(
-                  'Reset vault',
-                  style: TextStyle(color: theme.colorScheme.error),
-                ),
-                onTap: () => _reset(context, ref),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _ChangePinPage extends ConsumerStatefulWidget {
-  const _ChangePinPage();
-
-  @override
-  ConsumerState<_ChangePinPage> createState() => _ChangePinPageState();
+  ConsumerState<ChangePinPage> createState() => ChangePinPageState();
 }
 
 enum _ChangeStep { current, next, confirm }
 
-class _ChangePinPageState extends ConsumerState<_ChangePinPage> {
+class ChangePinPageState extends ConsumerState<ChangePinPage> {
   _ChangeStep _step = _ChangeStep.current;
   String? _current;
   String? _next;

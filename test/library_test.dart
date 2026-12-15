@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mediapro/core/permissions/permission_service.dart';
+import 'package:mediapro/core/storage/preferences.dart';
 import 'package:mediapro/features/library/application/media_library.dart';
 import 'package:mediapro/features/library/domain/media_item.dart';
 
@@ -17,18 +18,14 @@ final _media = [
 void main() {
   group('library model', () {
     test('sorts and searches by name, tags and date', () {
-      expect(
-        sortAndFilter(_media).map((i) => i.name).first,
-        'Holiday.mp4',
-      );
+      expect(sortAndFilter(_media).map((i) => i.name).first, 'Holiday.mp4');
       expect(
         sortAndFilter(_media, sort: MediaSort.name).map((i) => i.name).first,
         'Beach.jpg',
       );
-      expect(
-        sortAndFilter(_media, query: 'ana').map((i) => i.name),
-        ['Song A.mp3'],
-      );
+      expect(sortAndFilter(_media, query: 'ana').map((i) => i.name), [
+        'Song A.mp3',
+      ]);
     });
 
     test('groups media into folders, newest first', () {
@@ -129,8 +126,10 @@ void main() {
   });
 
   test('library provider reports no access without querying', () async {
+    final prefs = await freshPreferences();
     final container = ProviderContainer(
       overrides: [
+        preferencesProvider.overrideWithValue(prefs),
         permissionServiceProvider.overrideWithValue(FakePermissionService()),
       ],
     );

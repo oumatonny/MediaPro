@@ -14,21 +14,28 @@ import javax.crypto.Mac
 import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
 
 /**
- * PIN verification for the Private Vault lock.
+ * PIN lock and key management for the Private Vault.
  *
- * The PIN is never stored. What is stored is:
+ * The PIN is never stored. From it we derive
  *
- *   verifier = HMAC-SHA256(K_keystore, PBKDF2-HMAC-SHA256(PIN, salt, ITERATIONS))
+ *   P        = PBKDF2-HMAC-SHA256(PIN, salt, ITERATIONS)
+ *   verifier = HMAC-SHA256(K_keystore, P)
+ *   KEK      = HMAC-SHA256(K_keystore, "mediapro-vault-kek-v1" | P)
  *
  * K_keystore is a non-exportable HMAC key in the Android Keystore (StrongBox
- * when available). Copying the app's data off the phone is therefore not
- * enough to brute-force the PIN offline: every guess needs this device's
- * Keystore. On the device, guesses are throttled with growing lockouts.
+ * when available), so every PIN guess needs this phone's Keystore: copying
+ * the app's data elsewhere is not enough to brute-force it offline. On the
+ * phone, guesses are throttled with growing lockouts.
  *
- * See docs/vault-threat-model.md. This protects the lock; encrypting vault
- * file contents is a separate step (Phase 7).
+ * The vault's data key (DEK, 256-bit random) encrypts the files (see
+ * [VaultCrypto]). It is stored only wrapped: with the KEK (PIN unlock) and,
+ * optionally, with a biometric-bound Keystore key ([VaultBiometric]). The
+ * unwrapped DEK lives only in memory ([VaultSession]) while unlocked.
+ *
+ * See docs/vault-threat-model.md.
  */
 class VaultLock(context: Context) {
     private val prefs =
@@ -36,19 +43,42 @@ class VaultLock(context: Context) {
 
     fun hasPin(): Boolean = prefs.contains(KEY_VERIFIER)
 
+    /**
+     * Sets a new PIN. On first setup a new data key is created; when
+     * changing the PIN the vault must be unlocked, and the same data key is
+     * re-wrapped (files are not re-encrypted).
+     */
     fun setPin(pin: String) {
         require(pin.length in MIN_PIN..MAX_PIN && pin.all { it.isDigit() }) {
             "PIN must be $MIN_PIN-$MAX_PIN digits"
         }
+        val existing = VaultSession.dek()
+        if (existing == null && prefs.contains(KEY_WRAPPED_DEK)) {
+            throw IllegalStateException("Unlock the vault before changing the PIN")
+        }
+        val dek = existing ?: ByteArray(32).also { SecureRandom().nextBytes(it) }
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        val verifier = verifier(pin, salt, ITERATIONS, checkNotNull(pepperKey(create = true)))
+        val keys = derive(pin, salt, ITERATIONS, checkNotNull(pepperKey(create = true)))
+        val wrapped = VaultCrypto.wrap(keys.second, dek, DEK_LABEL)
         prefs.edit()
             .putString(KEY_SALT, b64(salt))
-            .putString(KEY_VERIFIER, b64(verifier))
+            .putString(KEY_VERIFIER, b64(keys.first))
+            .putString(KEY_WRAPPED_DEK, b64(wrapped))
             .putInt(KEY_ITERATIONS, ITERATIONS)
             .putInt(KEY_FAILED, 0)
             .putLong(KEY_LOCKOUT_UNTIL, 0)
             .commit()
+        VaultSession.unlock(dek)
+    }
+
+    fun wrappedDekExists(): Boolean = prefs.contains(KEY_WRAPPED_DEK)
+
+    fun bioBlob(): ByteArray? = prefs.getString(KEY_BIO_BLOB, null)?.let(::unb64)
+
+    fun setBioBlob(blob: ByteArray?) {
+        prefs.edit().apply {
+            if (blob == null) remove(KEY_BIO_BLOB) else putString(KEY_BIO_BLOB, b64(blob))
+        }.commit()
     }
 
     /** Returns the outcome; throttles after repeated failures. */
@@ -67,9 +97,21 @@ class VaultLock(context: Context) {
         }
 
         val iterations = prefs.getInt(KEY_ITERATIONS, ITERATIONS)
-        val candidate = verifier(pin, salt, iterations, key)
-        if (MessageDigest.isEqual(candidate, stored)) {
+        val keys = derive(pin, salt, iterations, key)
+        if (MessageDigest.isEqual(keys.first, stored)) {
             prefs.edit().putInt(KEY_FAILED, 0).putLong(KEY_LOCKOUT_UNTIL, 0).commit()
+            val wrapped = prefs.getString(KEY_WRAPPED_DEK, null)?.let(::unb64)
+            if (wrapped == null) {
+                // PIN created by an older version (lock only): create the
+                // data key now and wrap it with this PIN.
+                val dek = ByteArray(32).also { SecureRandom().nextBytes(it) }
+                prefs.edit()
+                    .putString(KEY_WRAPPED_DEK, b64(VaultCrypto.wrap(keys.second, dek, DEK_LABEL)))
+                    .commit()
+                VaultSession.unlock(dek)
+            } else {
+                VaultSession.unlock(VaultCrypto.unwrap(keys.second, wrapped, DEK_LABEL))
+            }
             return result(true, 0)
         }
 
@@ -90,8 +132,9 @@ class VaultLock(context: Context) {
     fun lockoutRemainingMs(): Long =
         (prefs.getLong(KEY_LOCKOUT_UNTIL, 0) - System.currentTimeMillis()).coerceAtLeast(0)
 
-    /** Erases the PIN verifier and the Keystore key. */
+    /** Erases the PIN, the wrapped data keys and the Keystore key. */
     fun reset() {
+        VaultSession.lock()
         prefs.edit().clear().commit()
         runCatching { keyStore().deleteEntry(KEY_ALIAS) }
     }
@@ -104,14 +147,24 @@ class VaultLock(context: Context) {
             "keyLost" to keyLost,
         )
 
-    private fun verifier(pin: String, salt: ByteArray, iterations: Int, key: SecretKey): ByteArray {
+    /** Returns (verifier, KEK) for [pin]. */
+    private fun derive(
+        pin: String,
+        salt: ByteArray,
+        iterations: Int,
+        key: SecretKey,
+    ): Pair<ByteArray, SecretKeySpec> {
         val chars = pin.toCharArray()
         val spec = PBEKeySpec(chars, salt, iterations, 256)
         try {
             val derived = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
                 .generateSecret(spec).encoded
-            val mac = Mac.getInstance("HmacSHA256").apply { init(key) }
-            return mac.doFinal(derived).also { derived.fill(0) }
+            val verifier = Mac.getInstance("HmacSHA256").apply { init(key) }.doFinal(derived)
+            val kekMac = Mac.getInstance("HmacSHA256").apply { init(key) }
+            kekMac.update(KEK_LABEL.toByteArray())
+            val kekBytes = kekMac.doFinal(derived)
+            derived.fill(0)
+            return verifier to SecretKeySpec(kekBytes, "AES").also { kekBytes.fill(0) }
         } finally {
             spec.clearPassword()
             chars.fill('\u0000')
@@ -154,5 +207,9 @@ class VaultLock(context: Context) {
         private const val KEY_ITERATIONS = "iterations"
         private const val KEY_FAILED = "failedAttempts"
         private const val KEY_LOCKOUT_UNTIL = "lockoutUntil"
+        private const val KEY_WRAPPED_DEK = "wrappedDek"
+        private const val KEY_BIO_BLOB = "bioWrappedDek"
+        private const val DEK_LABEL = "mediapro-vault-dek-v1"
+        private const val KEK_LABEL = "mediapro-vault-kek-v1"
     }
 }

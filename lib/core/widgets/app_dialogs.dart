@@ -123,3 +123,82 @@ void showAppSnackBar(BuildContext context, String message) {
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(message)));
 }
+
+/// Asks for one line of text. Returns the trimmed text, or null if the
+/// user cancels or leaves it empty.
+Future<String?> showTextPrompt(
+  BuildContext context, {
+  required String title,
+  String initial = '',
+  String label = 'Name',
+  String action = 'Save',
+  TextInputType? keyboard,
+}) async {
+  final value = await showDialog<String>(
+    context: context,
+    builder: (context) => _TextPromptDialog(
+      title: title,
+      initial: initial,
+      label: label,
+      action: action,
+      keyboard: keyboard,
+    ),
+  );
+  final trimmed = value?.trim();
+  return trimmed == null || trimmed.isEmpty ? null : trimmed;
+}
+
+/// Owns its controller so it is disposed only after the dialog's closing
+/// animation has finished.
+class _TextPromptDialog extends StatefulWidget {
+  const _TextPromptDialog({
+    required this.title,
+    required this.initial,
+    required this.label,
+    required this.action,
+    this.keyboard,
+  });
+
+  final String title;
+  final String initial;
+  final String label;
+  final String action;
+  final TextInputType? keyboard;
+
+  @override
+  State<_TextPromptDialog> createState() => _TextPromptDialogState();
+}
+
+class _TextPromptDialogState extends State<_TextPromptDialog> {
+  late final _controller = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        keyboardType: widget.keyboard,
+        decoration: InputDecoration(labelText: widget.label),
+        onSubmitted: (v) => Navigator.pop(context, v),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _controller.text),
+          child: Text(widget.action),
+        ),
+      ],
+    );
+  }
+}

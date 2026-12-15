@@ -82,8 +82,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       shell.goBranch(index, initialLocation: index == shell.currentIndex);
     }
 
-    final useRail =
-        MediaQuery.sizeOf(context).width >= AppShell.railBreakpoint;
+    final useRail = MediaQuery.sizeOf(context).width >= AppShell.railBreakpoint;
 
     if (useRail) {
       return Scaffold(

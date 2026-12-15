@@ -9,6 +9,7 @@ import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/brand_mark.dart';
 import '../../library/application/media_library.dart';
 import '../../library/domain/media_item.dart';
+import '../../library/presentation/media_actions.dart';
 import '../../library/presentation/media_widgets.dart';
 import '../../library/presentation/open_media.dart';
 import '../../player/presentation/player_screen.dart';
@@ -58,7 +59,16 @@ class HomeScreen extends ConsumerWidget {
     ];
 
     return Scaffold(
-      appBar: AppBar(title: const BrandWordmark()),
+      appBar: AppBar(
+        title: const BrandWordmark(),
+        actions: [
+          IconButton(
+            tooltip: 'Search',
+            onPressed: () => context.push(AppRoutes.search),
+            icon: const Icon(Icons.search_rounded),
+          ),
+        ],
+      ),
       body: SafeArea(
         top: false,
         child: ListView(
@@ -138,7 +148,7 @@ class _LibrarySummary extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final palette = AppPalette.of(context);
-    final library = ref.watch(mediaLibraryProvider);
+    final library = ref.watch(visibleLibraryProvider);
 
     Widget card({
       required IconData icon,
@@ -234,7 +244,8 @@ class _LibrarySummary extends ConsumerWidget {
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: recent.length,
-                separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.sm),
+                separatorBuilder: (_, _) =>
+                    const SizedBox(width: AppSpacing.sm),
                 itemBuilder: (context, i) {
                   final item = recent[i];
                   return SizedBox(
@@ -242,6 +253,8 @@ class _LibrarySummary extends ConsumerWidget {
                     child: InkWell(
                       borderRadius: BorderRadius.circular(AppRadius.thumb),
                       onTap: () => openMedia(context, ref, recent, i),
+                      onLongPress: () =>
+                          showMediaActions(context, ref, recent, i),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [

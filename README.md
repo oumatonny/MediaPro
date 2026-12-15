@@ -2,9 +2,18 @@
 
 **Play. Manage. Secure.** An Android-first, offline-first media player and file manager with an encrypted Private Vault, built with Flutter.
 
-> Status: **media library, playback, themes and vault lock.** Implemented: your videos, music and photos (Player and Files tabs, search/sort, folders), video player, music queue with mini player and Now Playing, photo viewer, MediaPro icon and splash, first-launch access prompts, theme presets and image themes, and a PIN/fingerprint lock on the Private tab. Not yet implemented: notification/lock-screen music controls, subtitles, file operations (copy/move/delete), and vault file encryption. See [`todo.md`](todo.md).
+> Status: **feature-complete in code, not yet tested on a phone.** Implemented:
+> - **Video player**: gestures, subtitles, audio tracks, PiP, resume, HTTPS streams.
+> - **Music**: library and playlists, background playback with notification and lock-screen controls, sleep timer, equalizer.
+> - **Files**: a file manager for folders you choose (copy, move, rename, delete, zip, unzip), search, storage analyzer and duplicate finder.
+> - **Private Vault**: files encrypted with AES-256-GCM and unlocked with your PIN or fingerprint.
+> - **Themes and settings.**
+>
+> Testing on a real phone, an independent security review of the vault and Play Store publishing are still to do. See [`todo.md`](todo.md).
 
-**Install:** copy [`MediaPro.apk`](MediaPro.apk) (built locally into the project root, not committed) to an Android 8.0+ phone and open it. Allow "Install unknown apps" for your file manager or browser if asked.
+**Install:** copy [`MediaPro.apk`](MediaPro.apk) to an Android 8.0+ phone and open it. Allow "Install unknown apps" for your file manager or browser if asked. The APK is built locally into the project root and is not committed.
+
+**Upgrading from a build before 15 December 2026:** older builds were signed with a debug key, and this one is signed with MediaPro's release key. Android refuses to update across different keys, so uninstall the old MediaPro first. This deletes its settings and anything in the old vault.
 
 ## Project documents
 
@@ -12,7 +21,10 @@
 - [`todo.md`](todo.md): phased implementation checklist (ticked only when genuinely done).
 - [`MASTER_PROMPT.md`](MASTER_PROMPT.md): working method for implementers.
 - [`docs/architecture.md`](docs/architecture.md): architecture, package decisions and the APK size budget.
-- [`docs/vault-threat-model.md`](docs/vault-threat-model.md): vault threat model and recovery limitations (draft).
+- [`docs/vault-threat-model.md`](docs/vault-threat-model.md): vault encryption design, threat model and recovery limitations.
+- [`docs/permissions.md`](docs/permissions.md): permissions and Play policy review.
+- [`docs/store-listing.md`](docs/store-listing.md) and [`docs/release-notes.md`](docs/release-notes.md).
+- [`PRIVACY.md`](PRIVACY.md): privacy policy.
 - [`CHANGELOG.md`](CHANGELOG.md)
 
 ## Requirements
@@ -54,33 +66,54 @@ flutter build apk --release --split-per-abi
 flutter build appbundle --release
 ```
 
-Avoid distributing the universal `app-release.apk` (all CPU types in one file, 25.1 MB today; copied to `MediaPro.apk` in the project root for convenience). It will exceed the 30 MB target as features are added. Check size deltas with
+The universal `app-release.apk` (all CPU types in one file) is 27.7 MB and is copied to `MediaPro.apk` for convenience. Prefer the per-ABI APKs (about 10.6 MB) or the AAB. Check size changes with
 `flutter build apk --analyze-size --target-platform android-arm64`.
 
-Release builds are currently signed with the **debug key**. Configure a real upload key before publishing (Phase 11), and never commit it.
+### Signing
+
+Release builds read `android/key.properties`, which is gitignored:
+
+```properties
+storeFile=C:/Users/<you>/.android/mediapro-upload.jks
+storePassword=...
+keyAlias=mediapro-upload
+keyPassword=...
+```
+
+Keep the keystore outside the repository and back it up (together with the passwords) somewhere safe. **If it is lost, existing installs can't be updated.** Without `key.properties`, release builds fall back to the debug key so that a fresh clone still builds.
 
 ## Permissions
 
-Android does not show permission prompts during installation. MediaPro asks on first launch ("Allow access"), and you can skip and grant later in **Settings → Access**:
+Android does not show permission prompts during installation. MediaPro asks on first launch ("Allow access"); you can skip and grant later in **Settings → Access**. Full review: [`docs/permissions.md`](docs/permissions.md).
 
 | Permission | Why |
 |---|---|
 | Photos, videos, music (`READ_MEDIA_*`; storage on Android 12 and older) | List and play media on the phone. |
-| Notifications | Playback controls while music plays in the background. |
+| Notifications | Music controls in the notification and on the lock screen. |
+| Foreground service, wake lock | Music keeps playing with the screen off. |
 | Biometrics | Optional fingerprint unlock for the Private Vault. |
+| Internet | Only for a network video address you type in (HTTPS only). |
 
-The theme image picker uses Android's Photo Picker and needs no permission. MediaPro does not request "All files access".
+Other folders (Downloads, Documents, SD card) are opened through Android's folder picker in **Files → Device → Open a folder**. MediaPro sees only the folders you pick. It does not request "All files access".
 
 ## Platform and security notes
 
-- MediaPro only browses locations Android lets the user grant. "Show hidden files" shows dotfiles in those locations; it does not bypass scoped storage or reveal other apps' private data.
-- A `.nomedia` file only affects media indexing. It is not encryption.
-- The Private Vault is locked with a PIN (never stored; checked against a Keystore-bound verifier with lockouts) and optional fingerprint. **File import and encryption are not implemented yet.** When they are, files will be encrypted with AES-GCM under Keystore-protected keys. Forgetting the PIN means the vault can only be reset (erased). There is no cloud recovery.
-- No account, ads, analytics or crash reporting. Nothing is uploaded.
+- MediaPro only browses locations Android lets you grant. "Show hidden files" shows dotfiles in those locations; it does not bypass scoped storage or reveal other apps' private data.
+- A `.nomedia` file only hides media from galleries and players. It is not encryption.
+- **Private Vault**:
+  - Files are encrypted with AES-256-GCM in 64 KB authenticated chunks under a random data key.
+  - That key is unlocked by your PIN, which is never stored and is checked through PBKDF2 combined with an Android Keystore key, or by your fingerprint through a Keystore key that needs biometric authentication.
+  - Videos and music play straight from the encrypted file, so no decrypted copy is written.
+  - Design and limits: [`docs/vault-threat-model.md`](docs/vault-threat-model.md).
+- **Vault recovery**: there is none. If you forget the PIN, the vault can only be erased. Uninstalling MediaPro deletes the vault. Export files before changing phones.
+- No account, ads, analytics or crash reporting. Nothing is uploaded. See [`PRIVACY.md`](PRIVACY.md).
 
-## Known limitations (current)
+## Known limitations
 
-- On-device proof-of-concepts for video, background audio, SAF and Keystore are pending (Phase 0).
-- Fingerprint unlock is a UI gate for now; it will be bound to the vault's encryption key when file encryption lands.
+- Not yet tested on a physical phone. Background playback, SAF providers, PiP and the vault under low storage or process death all need on-device verification.
+- The vault has not had an independent security review.
+- Media conversion is not included (it would need large native codecs; see `docs/architecture.md` §14).
+- Network streams: HTTPS only; no SMB, DLNA or FTP.
+- Deleting library files needs Android 11 or newer. On Android 8–10, delete through Files → Device instead.
 - Minimum Android version: 8.0 (API 26).
 - Windows build note: `kotlin.incremental=false` is set in `android/gradle.properties` because the project and the pub cache are on different drives.
